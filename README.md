@@ -70,5 +70,8 @@ xattr -dr com.apple.quarantine ~/Desktop/Muse桌面宠物公开版
 点击打开 Muse 并提示打开哪个。点「更新词元」时宠物会写 `refresh-request.json` 并打开 Muse 聊天，
 你的 Muse 看到后更新 status.json 即可。离线时宠物用 `status-cache.json` 缓存。
 
+## 更新日志
+每个版本的修改记录见 [CHANGELOG.md](CHANGELOG.md)，Release 页面也有对应说明。
+
 ## 卸载
 右键退出宠物，删掉 `~/Applications/MusePet.app`。
