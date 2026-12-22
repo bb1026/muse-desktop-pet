@@ -2,7 +2,7 @@ import AppKit
 import CryptoKit
 
 // Muse 桌面宠物 v2.1
-let petVersion = "1.3"
+let petVersion = "1.4"
 let updateManifestURL = "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/manifest.json"
 // - 形象：多套装扮动态帧；「跟随 Muse」时，Muse 通过状态接口推送新装扮后自动切换
 // - 状态接口：~/Library/Application Support/MusePet/status.json（Muse 更新，宠物轮询）
@@ -745,10 +745,10 @@ final class PetView: NSView, NSMenuDelegate {
         _ = add("打开 Muse 聊天", #selector(openChat))
         _ = add("摸摸我", #selector(petMe))
 
-        if !(status.spaces ?? spaces).isEmpty {
+        if !(status?.spaces ?? spaces).isEmpty {
         let spacesItem = NSMenuItem(title: "查看空间", action: nil, keyEquivalent: "")
         let spacesMenu = NSMenu()
-        for name in (status.spaces ?? spaces) { _ = add(name, #selector(openSpace(_:)), to: spacesMenu) }
+        for name in (status?.spaces ?? spaces) { _ = add(name, #selector(openSpace(_:)), to: spacesMenu) }
         spacesItem.submenu = spacesMenu
         menu.addItem(spacesItem)
         }
