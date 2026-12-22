@@ -3,7 +3,7 @@ import CryptoKit
 import AVFoundation
 
 // Muse 桌面宠物 v2.1
-let petVersion = "2.4"
+let petVersion = "2.5"
 let updateManifestURL = "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/manifest.json"
 // - 形象：多套装扮动态帧；「跟随 Muse」时，Muse 通过状态接口推送新装扮后自动切换
 // - 状态接口：~/Library/Application Support/MusePet/status.json（Muse 更新，宠物轮询）
@@ -693,12 +693,12 @@ final class PetView: NSView, NSMenuDelegate {
     func maybeGenerateAutoAvatar() {
         let signature = avatarSignature()
         guard signature.contains(where: { $0 != "0" }),
-              UserDefaults.standard.string(forKey: "PetAvatarSignature") != signature + "|full5",
+              UserDefaults.standard.string(forKey: "PetAvatarSignature") != signature + "|full6",
               FileManager.default.fileExists(atPath: avatarCacheDir.appendingPathComponent("avatar_image.webp").path)
         else { return }
         Task.detached(priority: .utility) { [weak self] in
             guard let self = self, await self.generateAutoAvatar() else { return }
-            UserDefaults.standard.set(signature + "|full5", forKey: "PetAvatarSignature")
+            UserDefaults.standard.set(signature + "|full6", forKey: "PetAvatarSignature")
             DispatchQueue.main.async {
                 self.frameCache.removeAll()
                 self.play(state: "happy", loop: false)
@@ -762,10 +762,51 @@ final class PetView: NSView, NSMenuDelegate {
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
-        // 动态帧本身是完整身形，放大居中填满画布
+        // 按内容统一身高，各状态一样高、底部对齐
         _ = legs
-        context.draw(transparent, in: CGRect(x: 0, y: 40, width: 320, height: 320))
+        if let cropped = cropToContent(transparent) {
+            let targetHeight: CGFloat = 350
+            var drawWidth = targetHeight * CGFloat(cropped.width) / CGFloat(cropped.height)
+            var drawHeight = targetHeight
+            if drawWidth > 312 {
+                drawWidth = 312
+                drawHeight = drawWidth * CGFloat(cropped.height) / CGFloat(cropped.width)
+            }
+            context.draw(cropped, in: CGRect(x: (320 - drawWidth) / 2, y: 400 - 15 - drawHeight,
+                                             width: drawWidth, height: drawHeight))
+        } else {
+            context.draw(transparent, in: CGRect(x: 0, y: 40, width: 320, height: 320))
+        }
         return context.makeImage()
+    }
+
+
+    private func cropToContent(_ image: CGImage) -> CGImage? {
+        let width = image.width, height = image.height
+        guard let context = CGContext(data: nil, width: width, height: height,
+                                      bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = context.data else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let bytesPerRow = context.bytesPerRow
+        let pixels = data.bindMemory(to: UInt8.self, capacity: bytesPerRow * height)
+        var minX = width, minY = height, maxX = -1, maxY = -1
+        for y in 0..<height {
+            for x in 0..<width {
+                if pixels[y * bytesPerRow + x * 4 + 3] > 10 {
+                    if x < minX { minX = x }
+                    if x > maxX { maxX = x }
+                    if y < minY { minY = y }
+                    if y > maxY { maxY = y }
+                }
+            }
+        }
+        guard maxX >= minX, maxY >= minY else { return nil }
+        // CGContext 坐标原点在左下，裁剪矩形原点在左上，需翻转 y
+        let rect = CGRect(x: minX, y: height - 1 - maxY,
+                          width: maxX - minX + 1, height: maxY - minY + 1)
+        return image.cropping(to: rect)
     }
 
     private func removeWhiteBackground(_ image: CGImage, width: Int, height: Int) -> CGImage? {

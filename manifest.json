@@ -1,6 +1,6 @@
 {
-  "version": "2.4",
-  "notes": "自动头像整帧完整显示，不裁边",
+  "version": "2.5",
+  "notes": "自动头像各状态统一身高，站直不变矮",
   "mainSwiftURL": "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/MusePet/main.swift",
-  "sha256": "0fc8bd28e76b7525c7477fcf284d565425661f191102d27c72f055fd5f1e7858"
+  "sha256": "026cf1f96f9cbbb22bf43c3818dc235f28baf82fd1cfb1e8adb35681c71cd02e"
 }
