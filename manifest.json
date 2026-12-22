@@ -1,6 +1,6 @@
 {
-  "version": "1.9",
-  "notes": "自动检查更新间隔可设置，有新版宠物气泡提示",
+  "version": "2.0",
+  "notes": "修复自动头像多出一双小短腿，完整身形直接显示",
   "mainSwiftURL": "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/MusePet/main.swift",
-  "sha256": "a76d89f884988ba7ffa9c3024e5bd23acfa07d2ebee6d4e0005842aa350de383"
+  "sha256": "af34b752ac723d76e3feabdf2c3adfd0ce8e58649559ec2707d5571acd137438"
 }

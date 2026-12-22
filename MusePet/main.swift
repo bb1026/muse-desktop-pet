@@ -3,7 +3,7 @@ import CryptoKit
 import AVFoundation
 
 // Muse 桌面宠物 v2.1
-let petVersion = "1.9"
+let petVersion = "2.0"
 let updateManifestURL = "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/manifest.json"
 // - 形象：多套装扮动态帧；「跟随 Muse」时，Muse 通过状态接口推送新装扮后自动切换
 // - 状态接口：~/Library/Application Support/MusePet/status.json（Muse 更新，宠物轮询）
@@ -693,12 +693,12 @@ final class PetView: NSView, NSMenuDelegate {
     func maybeGenerateAutoAvatar() {
         let signature = avatarSignature()
         guard signature.contains(where: { $0 != "0" }),
-              UserDefaults.standard.string(forKey: "PetAvatarSignature") != signature + "|legs2",
+              UserDefaults.standard.string(forKey: "PetAvatarSignature") != signature + "|full3",
               FileManager.default.fileExists(atPath: avatarCacheDir.appendingPathComponent("avatar_image.webp").path)
         else { return }
         Task.detached(priority: .utility) { [weak self] in
             guard let self = self, await self.generateAutoAvatar() else { return }
-            UserDefaults.standard.set(signature + "|legs2", forKey: "PetAvatarSignature")
+            UserDefaults.standard.set(signature + "|full3", forKey: "PetAvatarSignature")
             DispatchQueue.main.async {
                 self.frameCache.removeAll()
                 self.play(state: "happy", loop: false)
@@ -762,13 +762,9 @@ final class PetView: NSView, NSMenuDelegate {
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
-        // 腿在后层（完整身形），动态帧在前层顶部
-        let legsWidth: CGFloat = 190
-        let legsHeight = legsWidth * CGFloat(legs.height) / CGFloat(legs.width)
-        context.draw(legs, in: CGRect(x: (320 - legsWidth) / 2,
-                                      y: 400 - 268 - legsHeight,
-                                      width: legsWidth, height: legsHeight))
-        context.draw(transparent, in: CGRect(x: 10, y: 100, width: 300, height: 300))
+        // 动态帧本身是完整身形，放大居中填满画布
+        _ = legs
+        context.draw(transparent, in: CGRect(x: -40, y: 0, width: 400, height: 400))
         return context.makeImage()
     }
 
