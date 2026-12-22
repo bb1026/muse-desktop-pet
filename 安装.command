@@ -1,11 +1,11 @@
 #!/bin/zsh
-# Muse 桌面宠物 v1.3 安装：本地编译成 App，装到 ~/Applications 并打开。
+# Muse 桌面宠物 v1.4 安装：本地编译成 App，装到 ~/Applications 并打开。
 set -e
 cd "$(dirname "$0")"
 
 APP_DIR="$HOME/Applications/MusePet.app"
 SUPPORT_DIR="$HOME/Library/Application Support/MusePet"
-echo "正在做你的 Muse 桌面宠物 v1.3…"
+echo "正在做你的 Muse 桌面宠物 v1.4…"
 
 # 关掉旧版
 pkill -x MusePet 2>/dev/null || true
@@ -38,4 +38,4 @@ xattr -dr com.apple.quarantine "$APP_DIR" 2>/dev/null || true
 echo "装好了，正在打开…"
 open "$APP_DIR"
 echo "完成。宠物在桌面上，菜单栏有爪子图标。右键宠物看全部功能。"
-read -k 1 "?按任意键关闭这个窗口"
+[ -t 0 ] && read -k 1 "?按任意键关闭这个窗口" || true

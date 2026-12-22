@@ -9,5 +9,5 @@ unzip -qo pet.zip
 DIR="$(find . -maxdepth 1 -type d -name '*Muse*' | head -1)"
 cd "$DIR"
 echo "正在安装…"
-zsh "安装.command" </dev/null || true
+zsh "安装.command" </dev/null
 echo "完成。宠物在桌面上，菜单栏有爪子图标，右键宠物看全部功能。"
