@@ -1,6 +1,6 @@
 {
-  "version": "1.5",
-  "notes": "修复旧装扮名导致宠物隐形，自动回退形象",
+  "version": "1.6",
+  "notes": "自动获取 Muse 头像作为形象，完整身形，换头像自动跟随",
   "mainSwiftURL": "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/MusePet/main.swift",
-  "sha256": "65ca8350fae2d1da91770abb65ea6961187f1757ccae3a5a8b2613f5948f8049"
+  "sha256": "c55704b11981ef6853f0cb68a08578d56cff6128df4b6069ebd06e2f68e068f0"
 }

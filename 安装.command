@@ -1,11 +1,11 @@
 #!/bin/zsh
-# Muse 桌面宠物 v1.5 安装：本地编译成 App，装到 ~/Applications 并打开。
+# Muse 桌面宠物 v1.6 安装：本地编译成 App，装到 ~/Applications 并打开。
 set -e
 cd "$(dirname "$0")"
 
 APP_DIR="$HOME/Applications/MusePet.app"
 SUPPORT_DIR="$HOME/Library/Application Support/MusePet"
-echo "正在做你的 Muse 桌面宠物 v1.5…"
+echo "正在做你的 Muse 桌面宠物 v1.6…"
 
 # 关掉旧版
 pkill -x MusePet 2>/dev/null || true
@@ -29,7 +29,7 @@ iconutil -c icns "$ICONSET" -o "$APP_DIR/Contents/Resources/AppIcon.icns"
 
 # 编译（按本机芯片）
 ARCH="$(uname -m)"
-swiftc -O -target "${ARCH}-apple-macos13.0" -framework AppKit \
+swiftc -O -target "${ARCH}-apple-macos13.0" -framework AppKit -framework AVFoundation \
   MusePet/main.swift -o "$APP_DIR/Contents/MacOS/MusePet"
 
 codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
