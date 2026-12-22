@@ -3,7 +3,7 @@ import CryptoKit
 import AVFoundation
 
 // Muse 桌面宠物 v2.1
-let petVersion = "2.0"
+let petVersion = "2.1"
 let updateManifestURL = "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/manifest.json"
 // - 形象：多套装扮动态帧；「跟随 Muse」时，Muse 通过状态接口推送新装扮后自动切换
 // - 状态接口：~/Library/Application Support/MusePet/status.json（Muse 更新，宠物轮询）
@@ -848,14 +848,23 @@ final class PetView: NSView, NSMenuDelegate {
 
     @objc func openChat() {
         lastInteraction = Date()
-        for app in NSWorkspace.shared.runningApplications where app.localizedName == "Muse" {
-            app.activate(options: [.activateAllWindows])
-            showBubble("来啦，主人", seconds: 2)
-            return
+        // 找到正在运行的 Muse 并把窗口拉到最前
+        for app in NSWorkspace.shared.runningApplications {
+            let name = (app.localizedName ?? "").lowercased()
+            let bundle = (app.bundleIdentifier ?? "").lowercased()
+            if name == "muse" || bundle.contains("muse") || bundle.contains("hatch") {
+                app.unhide()
+                app.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+                showBubble("来啦，主人", seconds: 2)
+                return
+            }
         }
         for path in ["/Applications/Muse.app", NSHomeDirectory() + "/Applications/Muse.app"]
         where FileManager.default.fileExists(atPath: path) {
-            NSWorkspace.shared.open(URL(fileURLWithPath: path))
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path),
+                                               configuration: config, completionHandler: nil)
             showBubble("来啦，主人", seconds: 2)
             return
         }
@@ -1020,8 +1029,12 @@ final class PetView: NSView, NSMenuDelegate {
         let intervalItem = NSMenuItem(title: "自动检查更新", action: nil, keyEquivalent: "")
         intervalItem.submenu = intervalMenu
         menu.addItem(intervalItem)
-        _ = add("变大一点", #selector(scaleUp))
-        _ = add("变小一点", #selector(scaleDown))
+        let upItem = add("变大一点", #selector(scaleUp))
+        upItem.isEnabled = petSize < (sizes.last ?? petSize) - 1
+        let downItem = add("变小一点", #selector(scaleDown))
+        downItem.isEnabled = petSize > (sizes.first ?? petSize) + 1
+        let defaultItem = add("恢复默认大小", #selector(scaleDefault))
+        defaultItem.isEnabled = abs(petSize - 185) > 1
         _ = add("回到右下角", #selector(moveToCorner))
         _ = add(window?.isVisible == true ? "隐藏宠物" : "显示宠物", #selector(toggleHide))
         menu.addItem(.separator())
@@ -1085,6 +1098,7 @@ final class PetView: NSView, NSMenuDelegate {
     private let sizes: [CGFloat] = [150, 185, 220, 260, 305]
     @objc func scaleUp() { resize(to: sizes.first(where: { $0 > petSize + 1 }) ?? petSize) }
     @objc func scaleDown() { resize(to: sizes.last(where: { $0 < petSize - 1 }) ?? petSize) }
+    @objc func scaleDefault() { resize(to: 185) }
 
     private func resize(to newSize: CGFloat) {
         guard let window = window, newSize != petSize else { return }

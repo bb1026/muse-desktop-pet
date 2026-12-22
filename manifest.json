@@ -1,6 +1,6 @@
 {
-  "version": "2.0",
-  "notes": "修复自动头像多出一双小短腿，完整身形直接显示",
+  "version": "2.1",
+  "notes": "点击空间/聊天拉起 Muse 窗口，大小到限按钮变灰，加恢复默认大小",
   "mainSwiftURL": "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/MusePet/main.swift",
-  "sha256": "af34b752ac723d76e3feabdf2c3adfd0ce8e58649559ec2707d5571acd137438"
+  "sha256": "bfc20482cb8320fe5ed707721941ee58f8c1d12222b19c8ef6c4d8648ea127dc"
 }
