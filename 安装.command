@@ -15,7 +15,7 @@ rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources" "$SUPPORT_DIR/Outfits"
 cp MusePet/Info.plist "$APP_DIR/Contents/Info.plist"
 cp -R MusePet/Resources/Outfits "$APP_DIR/Contents/Resources/Outfits"
-cp MusePet/status.json "$SUPPORT_DIR/status.json"
+[ -f "$SUPPORT_DIR/status.json" ] || cp MusePet/status.json "$SUPPORT_DIR/status.json"
 
 # 图标
 ICONSET="$(mktemp -d)/AppIcon.iconset"
