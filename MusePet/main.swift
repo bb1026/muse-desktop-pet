@@ -1,8 +1,9 @@
 import AppKit
 import CryptoKit
+import AVFoundation
 
 // Muse 桌面宠物 v2.1
-let petVersion = "1.5"
+let petVersion = "1.7"
 let updateManifestURL = "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/manifest.json"
 // - 形象：多套装扮动态帧；「跟随 Muse」时，Muse 通过状态接口推送新装扮后自动切换
 // - 状态接口：~/Library/Application Support/MusePet/status.json（Muse 更新，宠物轮询）
@@ -64,6 +65,7 @@ final class PetView: NSView, NSMenuDelegate {
     var mode: Mode = .auto
     var frontCategory: FrontCategory = .other
     var outfitID: String = "follow"
+    var latestVersion: String?
     var talkEnabled = true
     var status: PetStatus?
     private var lastAlert: String?
@@ -127,6 +129,9 @@ final class PetView: NSView, NSMenuDelegate {
         talkEnabled = UserDefaults.standard.object(forKey: "PetTalk") as? Bool ?? true
 
         unzipOutfitPacks()
+        maybeGenerateAutoAvatar()
+        checkUpdateSilently()
+        Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in self?.checkUpdateSilently() }
         layoutPet()
         play(state: "waking", loop: false)
         showBubble("主人，我来啦 ❣️", seconds: 3.5)
@@ -486,6 +491,27 @@ final class PetView: NSView, NSMenuDelegate {
         return false
     }
 
+
+    private func checkUpdateSilently() {
+        guard let url = URL(string: updateManifestURL + "?t=\(Int(Date().timeIntervalSince1970))") else { return }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        URLSession.shared.dataTask(with: request) { [weak self] data, _, _ in
+            guard let self = self, let data = data,
+                  let manifest = try? JSONDecoder().decode(UpdateManifest.self, from: data),
+                  self.isNewer(manifest.version, than: petVersion) else { return }
+            DispatchQueue.main.async {
+                let firstNotice = self.latestVersion != manifest.version
+                self.latestVersion = manifest.version
+                if firstNotice {
+                    self.play(state: "happy", loop: false)
+                    self.showBubble("主人，有新版 v\(manifest.version)，右键点检查更新", seconds: 5)
+                }
+            }
+        }.resume()
+    }
+
     @objc func checkUpdate() {
         lastInteraction = Date()
         showBubble("正在检查更新…", seconds: 2.5)
@@ -572,12 +598,13 @@ final class PetView: NSView, NSMenuDelegate {
             let binaryURL = tmp.appendingPathComponent("MusePet")
             var systemInfo = utsname()
             uname(&systemInfo)
-            let arch = withUnsafePointer(to: &systemInfo.machine) {
-                $0.withMemoryRebound(to: CChar.self, capacity: 1) { String(cString: $0) }
+            let arch = withUnsafeBytes(of: &systemInfo.machine) { ptr -> String in
+                let int8Ptr = ptr.baseAddress!.assumingMemoryBound(to: CChar.self)
+                return String(cString: int8Ptr)
             }
             guard runProcess("/usr/bin/xcrun",
                              ["swiftc", "-O", "-target", "\(arch)-apple-macos13.0",
-                              "-framework", "AppKit",
+                              "-framework", "AppKit", "-framework", "AVFoundation",
                               sourceURL.path, "-o", binaryURL.path]) else { return false }
             let target = Bundle.main.bundleURL
                 .appendingPathComponent("Contents/MacOS/MusePet")
@@ -617,6 +644,138 @@ final class PetView: NSView, NSMenuDelegate {
             _ = runProcess("/usr/bin/unzip", ["-o", "-q", zip.path, "-d", dir.path])
             try? FileManager.default.removeItem(at: zip)
         }
+    }
+
+
+    // MARK: - 自动获取 Muse 头像形象
+
+    private var avatarCacheDir: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Hatch/AvatarCache")
+    }
+
+    private func avatarSignature() -> String {
+        let names = ["avatar_image.webp", "avatar_video.mp4", "avatar_call_idle_video.mp4",
+                     "avatar_video_waking_up.mp4", "avatar_video_working.mp4",
+                     "avatar_video_making_something.mp4"]
+        return names.map { name in
+            let path = avatarCacheDir.appendingPathComponent(name).path
+            let attrs = try? FileManager.default.attributesOfItem(atPath: path)
+            let date = attrs?[.modificationDate] as? Date
+            return "\(name):\(date?.timeIntervalSince1970 ?? 0)"
+        }.joined(separator: "|")
+    }
+
+    func maybeGenerateAutoAvatar() {
+        let signature = avatarSignature()
+        guard signature.contains(where: { $0 != "0" }),
+              UserDefaults.standard.string(forKey: "PetAvatarSignature") != signature,
+              FileManager.default.fileExists(atPath: avatarCacheDir.appendingPathComponent("avatar_image.webp").path)
+        else { return }
+        Task.detached(priority: .utility) { [weak self] in
+            guard let self = self, await self.generateAutoAvatar() else { return }
+            UserDefaults.standard.set(signature, forKey: "PetAvatarSignature")
+            DispatchQueue.main.async {
+                self.frameCache.removeAll()
+                self.play(state: "happy", loop: false)
+                self.showBubble("形象已跟随你的 Muse 头像", seconds: 3.5)
+            }
+        }
+    }
+
+    private func generateAutoAvatar() async -> Bool {
+        let states: [(state: String, files: [String])] = [
+            ("idle", ["avatar_call_idle_video.mp4", "avatar_video.mp4"]),
+            ("waking", ["avatar_video_waking_up.mp4", "avatar_video.mp4"]),
+            ("working", ["avatar_video_working.mp4", "avatar_video.mp4"]),
+            ("making", ["avatar_video_making_something.mp4", "avatar_video.mp4"]),
+            ("happy", ["avatar_video.mp4"])
+        ]
+        guard let legs = legsImage() else { return false }
+        let outBase = supportDir.appendingPathComponent("Outfits/自动头像")
+        var any = false
+        for entry in states {
+            guard let file = entry.files.first(where: {
+                FileManager.default.fileExists(atPath: avatarCacheDir.appendingPathComponent($0).path)
+            }) else { continue }
+            let asset = AVURLAsset(url: avatarCacheDir.appendingPathComponent(file))
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 480, height: 480)
+            let duration = CMTimeGetSeconds(asset.duration)
+            guard duration > 0 else { continue }
+            let dir = outBase.appendingPathComponent(entry.state)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            for i in 0..<50 {
+                let time = CMTime(seconds: duration * Double(i) / 50.0, preferredTimescale: 600)
+                guard let frame = try? await generator.image(at: time).image,
+                      let composed = composeFullBody(frame: frame, legs: legs),
+                      let png = NSBitmapImageRep(cgImage: composed)
+                        .representation(using: .png, properties: [:]) else { continue }
+                let url = dir.appendingPathComponent(String(format: "frame_%03d.png", i + 1))
+                try? png.write(to: url)
+                any = true
+            }
+        }
+        return any
+    }
+
+    private func legsImage() -> CGImage? {
+        let url = avatarCacheDir.appendingPathComponent("avatar_image.webp")
+        guard let image = NSImage(contentsOf: url),
+              let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let w = CGFloat(cg.width), h = CGFloat(cg.height)
+        let rect = CGRect(x: w * 0.22, y: h * 0.81, width: w * 0.56, height: h * 0.19)
+        return cg.cropping(to: rect)
+    }
+
+    private func composeFullBody(frame: CGImage, legs: CGImage) -> CGImage? {
+        guard let transparent = removeWhiteBackground(frame) else { return nil }
+        let width = 320, height = 400
+        guard let context = CGContext(data: nil, width: width, height: height,
+                                      bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        // 腿在后层（完整身形），动态帧在前层顶部
+        let legsWidth: CGFloat = 200
+        let legsHeight = legsWidth * CGFloat(legs.height) / CGFloat(legs.width)
+        context.draw(legs, in: CGRect(x: (320 - legsWidth) / 2,
+                                      y: 400 - 285 - legsHeight,
+                                      width: legsWidth, height: legsHeight))
+        context.draw(transparent, in: CGRect(x: 10, y: 100, width: 300, height: 300))
+        return context.makeImage()
+    }
+
+    private func removeWhiteBackground(_ image: CGImage) -> CGImage? {
+        let size = 300
+        guard let context = CGContext(data: nil, width: size, height: size,
+                                      bitsPerComponent: 8, bytesPerRow: size * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = context.data else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
+        let bytesPerRow = context.bytesPerRow
+        let pixels = data.bindMemory(to: UInt8.self, capacity: bytesPerRow * size)
+        func isWhite(_ x: Int, _ y: Int) -> Bool {
+            let i = y * bytesPerRow + x * 4
+            return pixels[i] > 235 && pixels[i + 1] > 235 && pixels[i + 2] > 235
+        }
+        var visited = [Bool](repeating: false, count: size * size)
+        var stack: [(Int, Int)] = []
+        for x in 0..<size { stack.append((x, 0)); stack.append((x, size - 1)) }
+        for y in 0..<size { stack.append((0, y)); stack.append((size - 1, y)) }
+        while let (x, y) = stack.popLast() {
+            if x < 0 || y < 0 || x >= size || y >= size { continue }
+            let idx = y * size + x
+            if visited[idx] || !isWhite(x, y) { continue }
+            visited[idx] = true
+            let i = y * bytesPerRow + x * 4
+            pixels[i] = 0; pixels[i + 1] = 0; pixels[i + 2] = 0; pixels[i + 3] = 0
+            stack.append((x + 1, y)); stack.append((x - 1, y))
+            stack.append((x, y + 1)); stack.append((x, y - 1))
+        }
+        return context.makeImage()
     }
 
     // MARK: - 前台 App 分类
@@ -827,7 +986,9 @@ final class PetView: NSView, NSMenuDelegate {
         talkItem.state = talkEnabled ? .on : .off
         menu.addItem(.separator())
 
-        _ = add("检查更新（当前 v\(petVersion)）", #selector(checkUpdate))
+        let updateTitle = (latestVersion != nil && isNewer(latestVersion!, than: petVersion))
+            ? "检查更新（有新版 v\(latestVersion!)）" : "检查更新（当前 v\(petVersion)）"
+        _ = add(updateTitle, #selector(checkUpdate))
         _ = add("变大一点", #selector(scaleUp))
         _ = add("变小一点", #selector(scaleDown))
         _ = add("回到右下角", #selector(moveToCorner))
