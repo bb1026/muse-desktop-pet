@@ -1,0 +1,974 @@
+import AppKit
+import CryptoKit
+
+// Muse 桌面宠物 v2.1
+let petVersion = "1.0"
+let updateManifestURL = "https://raw.githubusercontent.com/bb1026/web/main/pet-public/manifest.json"
+// - 形象：多套装扮动态帧；「跟随 Muse」时，Muse 通过状态接口推送新装扮后自动切换
+// - 状态接口：~/Library/Application Support/MusePet/status.json（Muse 更新，宠物轮询）
+//   字段：updatedAt / tokensText / resetText / tasks[{name,status}] / alert / outfit
+// - 新装扮接口：~/Library/Application Support/MusePet/Outfits/<名字>/<状态>/frame_000.png
+// - 离线可用：全部本地资源，状态用最后一次缓存
+
+let supportDir = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/Application Support/MusePet")
+
+struct PetTask: Codable { let name: String; let status: String }
+struct PetStatus: Codable {
+    var updatedAt: String?
+    var tokensText: String?
+    var resetText: String?
+    var tasks: [PetTask]?
+    var alert: String?
+    var outfit: String?
+    var remoteStatusURL: String?
+}
+
+enum Mode: String, CaseIterable {
+    case auto = "自动（跟随电脑）"
+    case work = "工作形态"
+    case slack = "摸鱼形态"
+    case tv = "陪看电视"
+    case game = "游戏加油"
+    case play = "自己玩耍"
+}
+
+enum FrontCategory { case muse, tv, game, work, other }
+
+final class PetPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+final class PetView: NSView, NSMenuDelegate {
+    private let imageView = NSImageView()
+    private let bubble = NSTextField(labelWithString: "")
+    private var frameCache: [String: [NSImage]] = [:]
+    private var currentState = "idle"
+    private var frameIndex = 0
+    private var looping = true
+    private var frameTimer: Timer?
+    private var talkTimer: Timer?
+    private var playTimer: Timer?
+    private var statusTimer: Timer?
+    private var bubbleWork: DispatchWorkItem?
+    private var mouseDownPoint = NSPoint.zero
+    private var windowOriginAtDown = NSPoint.zero
+    private var didDrag = false
+    private var hovering = false
+    private var lastInteraction = Date()
+    private var lastCategoryBubble: [String: Date] = [:]
+    private var facingLeft = false
+
+    var mode: Mode = .auto
+    var frontCategory: FrontCategory = .other
+    var outfitID: String = "follow"
+    var talkEnabled = true
+    var status: PetStatus?
+    private var lastAlert: String?
+    private var lastStatusOutfit: String?
+    var onHideRequest: (() -> Void)?
+
+    var petSize: CGFloat = 220 { didSet { layoutPet() } }
+
+    let bundledOutfits: [(id: String, name: String)] = [
+        ("follow", "跟随我的 Muse"),
+        ("default", "默认形象")
+    ]
+    let spaces: [String] = []
+
+    private let lines: [String: [String]] = [
+        "idea": ["主人，我有个想法…", "刚才飘过一个好念头", "突然想吃点热乎的",
+                 "今天的云像个面包", "我在想怎么帮你省词元", "主人，灵感来了挡不住"],
+        "bored": ["主人理理我嘛", "无聊到数灰尘了", "戳戳主人，在忙吗",
+                  "陪我玩一会儿嘛", "我都快长蘑菇了"],
+        "tv": ["这个剧情好急人", "主角还没主人聪明", "坏人要出来啦",
+               "陪主人看电视最舒服", "咦，剧情反转了"],
+        "game": ["主人这波操作帅呆了", "冲呀，把他们打败", "走位漂亮",
+                 "别慌，残血也能反杀", "稳住别浪，主人"],
+        "slack": ["嘘，一起偷偷懒", "摸鱼时光，快乐加倍", "累了就捏捏我回血",
+                  "伸个懒腰，烦恼丢掉", "假装努力也是一种努力"],
+        "work": ["主人敲键盘好认真", "搞定这个加鸡腿", "累了喝口水，我陪着",
+                 "离下班又近一步", "相信主人，没难题"],
+        "play": ["我在桌面上探险呢", "追着影子转圈圈", "刚才我跳得可高了",
+                 "哼着歌，心情美滋滋", "发现一个小秘密，不告诉你"],
+        "touch": ["主人，摸摸收到 ❣️", "嘿嘿，我在呢", "今天也陪你干活",
+                  "双击我就能聊天哦", "主人，歇会儿眼睛"]
+    ]
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.wantsLayer = true
+        addSubview(imageView)
+
+        bubble.font = .systemFont(ofSize: 13, weight: .medium)
+        bubble.textColor = NSColor(calibratedRed: 0.25, green: 0.16, blue: 0.14, alpha: 1)
+        bubble.alignment = .center
+        bubble.lineBreakMode = .byWordWrapping
+        bubble.maximumNumberOfLines = 3
+        bubble.wantsLayer = true
+        bubble.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.95).cgColor
+        bubble.layer?.cornerRadius = 12
+        bubble.layer?.borderWidth = 1
+        bubble.layer?.borderColor = NSColor(calibratedRed: 0.85, green: 0.45, blue: 0.42, alpha: 0.55).cgColor
+        bubble.layer?.shadowColor = NSColor.black.cgColor
+        bubble.layer?.shadowOpacity = 0.18
+        bubble.layer?.shadowRadius = 6
+        bubble.layer?.shadowOffset = NSSize(width: 0, height: -2)
+        bubble.isHidden = true
+        addSubview(bubble)
+
+        if let savedMode = UserDefaults.standard.string(forKey: "PetMode"),
+           let m = Mode(rawValue: savedMode) { mode = m }
+        if let savedOutfit = UserDefaults.standard.string(forKey: "PetOutfit") { outfitID = savedOutfit }
+        talkEnabled = UserDefaults.standard.object(forKey: "PetTalk") as? Bool ?? true
+
+        layoutPet()
+        play(state: "waking", loop: false)
+        showBubble("主人，我来啦 ❣️", seconds: 3.5)
+
+        let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.advanceFrame() }
+        RunLoop.main.add(t, forMode: .common)
+        frameTimer = t
+
+        loadStatus(first: true)
+        let st = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.loadStatus(first: false) }
+        RunLoop.main.add(st, forMode: .common)
+        statusTimer = st
+
+        scheduleTalk()
+        schedulePlay()
+
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(appActivated(_:)),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    deinit {
+        frameTimer?.invalidate(); talkTimer?.invalidate()
+        playTimer?.invalidate(); statusTimer?.invalidate()
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+    }
+
+    override func layout() { super.layout(); layoutPet() }
+
+    private func layoutPet() {
+        let grow: CGFloat = hovering ? 6 : 0
+        imageView.frame = NSRect(x: -grow / 2, y: -grow / 2,
+                                 width: petSize + grow, height: petSize * 1.25 + grow)
+        applyFacing()
+        layoutBubble()
+    }
+
+    private func applyFacing() {
+        guard let layer = imageView.layer else { return }
+        layer.transform = facingLeft
+            ? CATransform3DMakeScale(-1, 1, 1)
+            : CATransform3DIdentity
+    }
+
+    private func layoutBubble() {
+        guard !bubble.isHidden else { return }
+        let maxWidth = petSize - 8
+        let fit = bubble.sizeThatFits(NSSize(width: maxWidth - 20, height: 80))
+        let width = min(maxWidth, fit.width + 22)
+        let height = min(66, fit.height + 14)
+        bubble.frame = NSRect(x: (petSize - width) / 2, y: petSize * 1.25 + 4,
+                              width: width, height: height)
+    }
+
+    // MARK: - 装扮与动画
+
+    func localOutfits() -> [(id: String, name: String, modified: Date)] {
+        let dir = supportDir.appendingPathComponent("Outfits")
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return [] }
+        return names.compactMap { name in
+            let idle = dir.appendingPathComponent("\(name)/idle")
+            guard FileManager.default.fileExists(atPath: idle.path) else { return nil }
+            let attrs = try? FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent(name).path)
+            let modified = attrs?[.modificationDate] as? Date ?? Date.distantPast
+            return (id: "local:\(name)", name: name, modified: modified)
+        }.sorted { $0.modified > $1.modified }
+    }
+
+    /// 跟随 Muse 时：有 Muse 推送的新装扮就用最新的，否则用内置当前形象
+    private func effectiveOutfitID() -> String {
+        if outfitID == "follow" {
+            if let newest = localOutfits().first { return newest.id }
+            return "default"
+        }
+        return outfitID
+    }
+
+    private func frames(for state: String) -> [NSImage] {
+        let outfit = effectiveOutfitID()
+        let key = "\(outfit)/\(state)"
+        if let cached = frameCache[key] { return cached }
+        var dir: URL?
+        if outfit.hasPrefix("local:") {
+            dir = supportDir.appendingPathComponent("Outfits/\(outfit.dropFirst(6))/\(state)")
+        } else if let resourceURL = Bundle.main.resourceURL {
+            dir = resourceURL.appendingPathComponent("Outfits/\(outfit)/\(state)")
+        }
+        var images: [NSImage] = []
+        if let dir = dir {
+            for i in 0..<60 {
+                let url = dir.appendingPathComponent(String(format: "frame_%03d.png", i))
+                if let image = NSImage(contentsOf: url) { images.append(image) }
+            }
+        }
+        frameCache[key] = images
+        return images
+    }
+
+    func play(state: String, loop: Bool) {
+        let list = frames(for: state)
+        guard !list.isEmpty else { return }
+        currentState = state
+        looping = loop
+        frameIndex = 0
+        imageView.image = list[0]
+    }
+
+    private func baseState() -> String {
+        switch mode {
+        case .work: return "working"
+        case .slack, .tv: return "idle"
+        case .game: return "making"
+        case .play: return "idle"
+        case .auto:
+            switch frontCategory {
+            case .muse, .work: return "working"
+            case .game: return "making"
+            case .tv, .other: return "idle"
+            }
+        }
+    }
+
+    private func advanceFrame() {
+        let list = frames(for: currentState)
+        guard !list.isEmpty else { return }
+        frameIndex += 1
+        if frameIndex >= list.count {
+            if looping { frameIndex = 0 }
+            else { play(state: baseState(), loop: true); return }
+        }
+        imageView.image = list[frameIndex]
+    }
+
+    func setOutfit(_ id: String, announce: Bool = true) {
+        outfitID = id
+        UserDefaults.standard.set(id, forKey: "PetOutfit")
+        frameCache.removeAll()
+        play(state: "happy", loop: false)
+        if announce { showBubble("换好啦，主人好看吗") }
+    }
+
+    // MARK: - 气泡与随机说话
+
+    func showBubble(_ text: String, seconds: TimeInterval = 3.5) {
+        bubble.stringValue = text
+        bubble.isHidden = false
+        layoutBubble()
+        bubbleWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.bubble.isHidden = true }
+        bubbleWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    private func lineKey() -> String {
+        switch mode {
+        case .work: return "work"
+        case .slack: return "slack"
+        case .tv: return "tv"
+        case .game: return "game"
+        case .play: return "play"
+        case .auto:
+            switch frontCategory {
+            case .tv: return "tv"
+            case .game: return "game"
+            case .muse, .work: return "work"
+            case .other: return "idea"
+            }
+        }
+    }
+
+    private func scheduleTalk() {
+        talkTimer?.invalidate()
+        let t = Timer(timeInterval: Double.random(in: 240...480), repeats: false) { [weak self] _ in
+            guard let self = self else { return }
+            if self.talkEnabled, self.window?.isVisible == true {
+                let bored = Date().timeIntervalSince(self.lastInteraction) > 900
+                let key = bored ? "bored" : self.lineKey()
+                if let line = self.lines[key]?.randomElement() {
+                    self.showBubble(line, seconds: 4)
+                }
+            }
+            self.scheduleTalk()
+        }
+        RunLoop.main.add(t, forMode: .common)
+        talkTimer = t
+    }
+
+    // MARK: - 自己玩耍（走动 + 动作）
+
+    private func schedulePlay() {
+        playTimer?.invalidate()
+        let delay = mode == .play ? Double.random(in: 15...35) : Double.random(in: 60...120)
+        let t = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self = self else { return }
+            if self.window?.isVisible == true {
+                let playing = self.mode == .play
+                    || (self.mode == .auto && self.frontCategory == .other)
+                    || self.mode == .slack
+                if playing {
+                    self.play(state: ["making", "waking", "happy"].randomElement() ?? "making", loop: false)
+                    if Bool.random() { self.wander() }
+                    if self.mode == .play, let line = self.lines["play"]?.randomElement() {
+                        self.showBubble(line, seconds: 3)
+                    }
+                }
+            }
+            self.schedulePlay()
+        }
+        RunLoop.main.add(t, forMode: .common)
+        playTimer = t
+    }
+
+    private func wander() {
+        guard let window = window, let screen = window.screen ?? NSScreen.main else { return }
+        let visible = screen.visibleFrame
+        let size = window.frame.size
+        let targetX = CGFloat.random(in: visible.minX...(visible.maxX - size.width))
+        let targetY = CGFloat.random(in: visible.minY...(visible.minY + visible.height * 0.45))
+        facingLeft = targetX < window.frame.origin.x
+        applyFacing()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 2.2
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            window.animator().setFrameOrigin(NSPoint(x: targetX, y: targetY))
+        } completionHandler: { [weak self] in
+            self?.facingLeft = false
+            self?.applyFacing()
+            self?.savePosition()
+        }
+    }
+
+    // MARK: - 状态接口（Muse 更新）
+
+    private func loadStatus(first: Bool) {
+        // 在线：Muse 软件那边通过接口提供；离线/失败：用本地缓存
+        let url = supportDir.appendingPathComponent("status.json")
+        let cacheURL = supportDir.appendingPathComponent("status-cache.json")
+        var decoded: PetStatus?
+        if let data = try? Data(contentsOf: url) {
+            decoded = try? JSONDecoder().decode(PetStatus.self, from: data)
+        }
+        if decoded == nil, let data = try? Data(contentsOf: cacheURL) {
+            decoded = try? JSONDecoder().decode(PetStatus.self, from: data)
+        }
+        guard let decoded = decoded else { return }
+        status = decoded
+        if let data = try? JSONEncoder().encode(decoded) {
+            try? data.write(to: cacheURL)
+        }
+        fetchRemoteStatusIfNeeded()
+        if let alert = decoded.alert, !alert.isEmpty, alert != lastAlert {
+            lastAlert = alert
+            if !first {
+                play(state: "happy", loop: false)
+                showBubble(alert, seconds: 6)
+            }
+        }
+        if let outfit = decoded.outfit, outfit != lastStatusOutfit {
+            let isFirst = lastStatusOutfit == nil
+            lastStatusOutfit = outfit
+            if outfitID == "follow" {
+                frameCache.removeAll()
+                play(state: "happy", loop: false)
+                if !first && !isFirst { showBubble("主人，我换新形象啦") }
+            }
+        }
+    }
+
+
+    private var lastRemoteFetch = Date.distantPast
+    private func fetchRemoteStatusIfNeeded() {
+        guard let urlString = status?.remoteStatusURL,
+              let url = URL(string: urlString),
+              Date().timeIntervalSince(lastRemoteFetch) > 60 else { return }
+        lastRemoteFetch = Date()
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        URLSession.shared.dataTask(with: request) { [weak self] data, _, _ in
+            guard let self = self, let data = data,
+                  let decoded = try? JSONDecoder().decode(PetStatus.self, from: data) else {
+                return // 离线或失败：继续用本地缓存，不打扰主人
+            }
+            DispatchQueue.main.async {
+                self.status = decoded
+                let cacheURL = supportDir.appendingPathComponent("status-cache.json")
+                try? data.write(to: cacheURL)
+                let localURL = supportDir.appendingPathComponent("status.json")
+                try? data.write(to: localURL)
+                if let alert = decoded.alert, !alert.isEmpty, alert != self.lastAlert {
+                    self.lastAlert = alert
+                    self.play(state: "happy", loop: false)
+                    self.showBubble(alert, seconds: 6)
+                }
+            }
+        }.resume()
+    }
+
+    @objc func showTokens() {
+        lastInteraction = Date()
+        if let s = status {
+            let text = [s.tokensText, s.resetText].compactMap { $0 }.joined(separator: "\n")
+            showBubble(text.isEmpty ? "词元数据还没同步" : text, seconds: 6)
+        } else {
+            showBubble("词元数据还没同步，主人", seconds: 4)
+        }
+        play(state: "making", loop: false)
+    }
+
+
+    @objc func refreshTokens() {
+        lastInteraction = Date()
+        // 写更新请求，Muse 软件那边看到后推送最新词元到 status.json
+        let request: [String: String] = [
+            "requestedAt": ISO8601DateFormatter().string(from: Date()),
+            "kind": "tokens"
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: request) {
+            try? data.write(to: supportDir.appendingPathComponent("refresh-request.json"))
+        }
+        lastRemoteFetch = .distantPast
+        fetchRemoteStatusIfNeeded()
+        play(state: "making", loop: false)
+        showBubble("主人，我去问 Muse 更新词元", seconds: 3)
+        openChat()
+    }
+
+    // MARK: - 在线更新
+
+    private struct UpdateManifest: Codable {
+        let version: String
+        let notes: String?
+        let mainSwiftURL: String
+        let sha256: String
+    }
+
+    private func isNewer(_ remote: String, than local: String) -> Bool {
+        let r = remote.split(separator: ".").map { Int($0) ?? 0 }
+        let l = local.split(separator: ".").map { Int($0) ?? 0 }
+        for i in 0..<max(r.count, l.count) {
+            let rv = i < r.count ? r[i] : 0
+            let lv = i < l.count ? l[i] : 0
+            if rv != lv { return rv > lv }
+        }
+        return false
+    }
+
+    @objc func checkUpdate() {
+        lastInteraction = Date()
+        showBubble("正在检查更新…", seconds: 2.5)
+        play(state: "making", loop: false)
+        guard let url = URL(string: updateManifestURL + "?t=\(Int(Date().timeIntervalSince1970))") else { return }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        URLSession.shared.dataTask(with: request) { [weak self] data, _, error in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                guard let data = data,
+                      let manifest = try? JSONDecoder().decode(UpdateManifest.self, from: data) else {
+                    self.showBubble("检查更新失败，网络不通或源没准备好", seconds: 4)
+                    return
+                }
+                if self.isNewer(manifest.version, than: petVersion) {
+                    self.showBubble("有新版 v\(manifest.version)，正在下载…", seconds: 4)
+                    self.downloadAndInstall(manifest)
+                } else {
+                    self.play(state: "happy", loop: false)
+                    self.showBubble("已经是最新版 v\(petVersion) 啦", seconds: 3)
+                }
+            }
+        }.resume()
+    }
+
+    private func downloadAndInstall(_ manifest: UpdateManifest) {
+        guard let url = URL(string: manifest.mainSwiftURL) else { return }
+        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+            guard let self = self, let data = data else {
+                DispatchQueue.main.async { self?.showBubble("下载新版失败，主人稍后再试", seconds: 4) }
+                return
+            }
+            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            guard digest.lowercased() == manifest.sha256.lowercased() else {
+                DispatchQueue.main.async { self.showBubble("新版校验没通过，已取消更新", seconds: 4) }
+                return
+            }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = self.compileAndReplace(source: data)
+                DispatchQueue.main.async {
+                    if result {
+                        self.showBubble("更新好啦，正在重启…", seconds: 2)
+                        self.relaunch()
+                    } else {
+                        self.showBubble("编译新版失败，已保留旧版", seconds: 4)
+                    }
+                }
+            }
+        }.resume()
+    }
+
+    private func runProcess(_ launchPath: String, _ arguments: [String]) -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: launchPath)
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus == 0
+        } catch {
+            return false
+        }
+    }
+
+    private func compileAndReplace(source: Data) -> Bool {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MusePetUpdate-\(UUID().uuidString)")
+        do {
+            try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+            let sourceURL = tmp.appendingPathComponent("main.swift")
+            try source.write(to: sourceURL)
+            let binaryURL = tmp.appendingPathComponent("MusePet")
+            var systemInfo = utsname()
+            uname(&systemInfo)
+            let arch = withUnsafePointer(to: &systemInfo.machine) {
+                $0.withMemoryRebound(to: CChar.self, capacity: 1) { String(cString: $0) }
+            }
+            guard runProcess("/usr/bin/swiftc",
+                             ["-O", "-target", "\(arch)-apple-macos13.0",
+                              "-framework", "AppKit",
+                              sourceURL.path, "-o", binaryURL.path]) else { return false }
+            let target = Bundle.main.bundleURL
+                .appendingPathComponent("Contents/MacOS/MusePet")
+            let backup = tmp.appendingPathComponent("MusePet.bak")
+            try FileManager.default.copyItem(at: target, to: backup)
+            do {
+                _ = try FileManager.default.replaceItemAt(target, withItemAt: binaryURL)
+            } catch {
+                try? FileManager.default.copyItem(at: backup, to: target)
+                return false
+            }
+            _ = runProcess("/usr/bin/codesign",
+                           ["--force", "--deep", "--sign", "-", Bundle.main.bundlePath])
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func relaunch() {
+        let script = "sleep 1; open \"\(Bundle.main.bundlePath)\""
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.arguments = ["-c", script]
+        try? process.run()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            NSApp.terminate(nil)
+        }
+    }
+
+    // MARK: - 前台 App 分类
+
+    @objc private func appActivated(_ note: Notification) {
+        guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        let name = app.localizedName ?? ""
+        let bundle = (app.bundleIdentifier ?? "").lowercased()
+        let category = classify(name: name, bundle: bundle)
+        let changed = category != frontCategory
+        frontCategory = category
+        guard mode == .auto, changed else { return }
+        play(state: baseState(), loop: true)
+        let key = "\(category)"
+        if let last = lastCategoryBubble[key], Date().timeIntervalSince(last) < 600 { return }
+        lastCategoryBubble[key] = Date()
+        switch category {
+        case .muse: showBubble("主人，我在听", seconds: 2.5)
+        case .tv: if let l = lines["tv"]?.randomElement() { showBubble(l) }
+        case .game: if let l = lines["game"]?.randomElement() { showBubble(l) }
+        case .work: if let l = lines["work"]?.randomElement() { showBubble(l) }
+        case .other: break
+        }
+    }
+
+    private func classify(name: String, bundle: String) -> FrontCategory {
+        if name == "Muse" { return .muse }
+        let tvKeys = ["netflix", "youtube", "iina", "vlc", "infuse", "bilibili",
+                      "iqiyi", "youku", "tencentvideo", "plex", "emby", "apple tv", "tv.app"]
+        if tvKeys.contains(where: { bundle.contains($0) || name.lowercased().contains($0) })
+            || name == "TV" || name.contains("哔哩哔哩") || name.contains("腾讯视频") || name.contains("爱奇艺") {
+            return .tv
+        }
+        let gameKeys = ["steam", "epicgames", "gog", "battle.net", "riot", "minecraft",
+                        "genshin", "honkai", "roblox", "leagueoflegends", "dota", "csgo", "pubg"]
+        if gameKeys.contains(where: { bundle.contains($0) || name.lowercased().contains($0) })
+            || bundle.contains(".game") || name.contains("原神") || name.contains("王者") {
+            return .game
+        }
+        let workKeys = ["word", "excel", "powerpoint", "xcode", "vscode", "visual studio code",
+                        "terminal", "iterm", "pages", "numbers", "keynote", "notion", "figma"]
+        if workKeys.contains(where: { bundle.contains($0) || name.lowercased().contains($0) }) {
+            return .work
+        }
+        return .other
+    }
+
+    // MARK: - 聊天与空间
+
+    @objc func openChat() {
+        lastInteraction = Date()
+        for app in NSWorkspace.shared.runningApplications where app.localizedName == "Muse" {
+            app.activate(options: [.activateAllWindows])
+            showBubble("来啦，主人", seconds: 2)
+            return
+        }
+        for path in ["/Applications/Muse.app", NSHomeDirectory() + "/Applications/Muse.app"]
+        where FileManager.default.fileExists(atPath: path) {
+            NSWorkspace.shared.open(URL(fileURLWithPath: path))
+            showBubble("来啦，主人", seconds: 2)
+            return
+        }
+        if let url = URL(string: "https://muse.ai") { NSWorkspace.shared.open(url) }
+        showBubble("打开网页版聊天", seconds: 2)
+    }
+
+    @objc func openSpace(_ sender: NSMenuItem) {
+        openChat()
+        showBubble("主人，在 Muse 里打开「\(sender.title)」", seconds: 4)
+    }
+
+    // MARK: - 鼠标互动
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: bounds,
+                                       options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        hovering = true
+        NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.18; layoutPet() }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hovering = false
+        NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.18; layoutPet() }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        lastInteraction = Date()
+        mouseDownPoint = NSEvent.mouseLocation
+        windowOriginAtDown = window?.frame.origin ?? .zero
+        didDrag = false
+        if event.clickCount == 2 { openChat() }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let window = window else { return }
+        let now = NSEvent.mouseLocation
+        let dx = now.x - mouseDownPoint.x
+        let dy = now.y - mouseDownPoint.y
+        if abs(dx) > 4 || abs(dy) > 4 { didDrag = true }
+        guard didDrag else { return }
+        window.setFrameOrigin(NSPoint(x: windowOriginAtDown.x + dx,
+                                      y: windowOriginAtDown.y + dy))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        lastInteraction = Date()
+        if didDrag { savePosition() }
+        else if event.clickCount == 1 { petMe() }
+    }
+
+    @objc func petMe() {
+        lastInteraction = Date()
+        play(state: "happy", loop: false)
+        showBubble(lines["touch"]?.randomElement() ?? "主人，我在呢")
+    }
+
+    // MARK: - 菜单（右键与菜单栏共用构建）
+
+    func buildMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.delegate = self
+        func add(_ title: String, _ action: Selector, to parent: NSMenu = menu) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            parent.addItem(item)
+            return item
+        }
+
+        _ = add("打开 Muse 聊天", #selector(openChat))
+        _ = add("摸摸我", #selector(petMe))
+
+        if !spaces.isEmpty {
+        let spacesItem = NSMenuItem(title: "查看空间", action: nil, keyEquivalent: "")
+        let spacesMenu = NSMenu()
+        for name in spaces { _ = add(name, #selector(openSpace(_:)), to: spacesMenu) }
+        spacesItem.submenu = spacesMenu
+        menu.addItem(spacesItem)
+        }
+
+        let tokenTitle: String
+        if let s = status, let t = s.tokensText {
+            tokenTitle = "词元：\(t)"
+        } else { tokenTitle = "词元：还没同步" }
+        _ = add(tokenTitle, #selector(showTokens))
+        _ = add("更新词元", #selector(refreshTokens))
+        if let s = status, let r = s.resetText {
+            let item = NSMenuItem(title: "重置：\(r)", action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
+
+        let tasksItem = NSMenuItem(title: "正在运行的任务", action: nil, keyEquivalent: "")
+        let tasksMenu = NSMenu()
+        if let tasks = status?.tasks, !tasks.isEmpty {
+            for task in tasks {
+                let item = NSMenuItem(title: "\(task.name) · \(task.status)", action: nil, keyEquivalent: "")
+                item.isEnabled = false
+                tasksMenu.addItem(item)
+            }
+        } else {
+            let item = NSMenuItem(title: "暂无同步数据", action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            tasksMenu.addItem(item)
+        }
+        if let updated = status?.updatedAt {
+            tasksMenu.addItem(.separator())
+            let item = NSMenuItem(title: "更新于 \(updated)", action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            tasksMenu.addItem(item)
+        }
+        tasksItem.submenu = tasksMenu
+        menu.addItem(tasksItem)
+        menu.addItem(.separator())
+
+        let modeItem = NSMenuItem(title: "形态", action: nil, keyEquivalent: "")
+        let modeMenu = NSMenu()
+        for m in Mode.allCases {
+            let item = add(m.rawValue, #selector(selectMode(_:)), to: modeMenu)
+            item.representedObject = m.rawValue
+            item.state = (m == mode) ? .on : .off
+        }
+        modeItem.submenu = modeMenu
+        menu.addItem(modeItem)
+
+        let outfitItem = NSMenuItem(title: "更换装扮", action: nil, keyEquivalent: "")
+        let outfitMenu = NSMenu()
+        for outfit in bundledOutfits {
+            let item = add(outfit.name, #selector(selectOutfit(_:)), to: outfitMenu)
+            item.representedObject = outfit.id
+            item.state = (outfit.id == outfitID) ? .on : .off
+        }
+        for outfit in localOutfits() {
+            let item = add(outfit.name, #selector(selectOutfit(_:)), to: outfitMenu)
+            item.representedObject = outfit.id
+            item.state = (outfit.id == outfitID) ? .on : .off
+        }
+        outfitItem.submenu = outfitMenu
+        menu.addItem(outfitItem)
+
+        let talkItem = add(talkEnabled ? "随机说话：开" : "随机说话：关", #selector(toggleTalk))
+        talkItem.state = talkEnabled ? .on : .off
+        menu.addItem(.separator())
+
+        _ = add("检查更新（当前 v\(petVersion)）", #selector(checkUpdate))
+        _ = add("变大一点", #selector(scaleUp))
+        _ = add("变小一点", #selector(scaleDown))
+        _ = add("回到右下角", #selector(moveToCorner))
+        _ = add(window?.isVisible == true ? "隐藏宠物" : "显示宠物", #selector(toggleHide))
+        menu.addItem(.separator())
+        _ = add("退出宠物", #selector(quitApp))
+        return menu
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu.title == "MusePetStatus" else { return }
+        let fresh = buildMenu()
+        menu.removeAllItems()
+        for item in fresh.items {
+            fresh.removeItem(item)
+            menu.addItem(item)
+        }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        lastInteraction = Date()
+        NSMenu.popUpContextMenu(buildMenu(), with: event, for: self)
+    }
+
+    @objc func selectMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let m = Mode(rawValue: raw) else { return }
+        mode = m
+        UserDefaults.standard.set(raw, forKey: "PetMode")
+        lastInteraction = Date()
+        play(state: baseState(), loop: true)
+        let key = lineKey()
+        if let line = lines[key]?.randomElement() { showBubble(line) }
+        if m == .play { wander() }
+        schedulePlay()
+    }
+
+    @objc func selectOutfit(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        lastInteraction = Date()
+        setOutfit(id)
+    }
+
+    @objc func toggleTalk() {
+        talkEnabled.toggle()
+        UserDefaults.standard.set(talkEnabled, forKey: "PetTalk")
+        showBubble(talkEnabled ? "好，我会偶尔说话" : "好，我安静陪着", seconds: 2.5)
+    }
+
+    @objc func toggleHide() {
+        if window?.isVisible == true {
+            showBubble("我躲到菜单栏啦", seconds: 1.5)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                self?.onHideRequest?()
+            }
+        } else {
+            onHideRequest?()
+        }
+    }
+
+    private let sizes: [CGFloat] = [150, 185, 220, 260, 305]
+    @objc func scaleUp() { resize(to: sizes.first(where: { $0 > petSize + 1 }) ?? petSize) }
+    @objc func scaleDown() { resize(to: sizes.last(where: { $0 < petSize - 1 }) ?? petSize) }
+
+    private func resize(to newSize: CGFloat) {
+        guard let window = window, newSize != petSize else { return }
+        let old = window.frame
+        petSize = newSize
+        let height = newSize * 1.25 + 72
+        window.setFrame(NSRect(x: old.maxX - newSize, y: old.minY, width: newSize, height: height),
+                        display: true, animate: true)
+        self.frame = NSRect(x: 0, y: 0, width: newSize, height: height)
+        savePosition()
+    }
+
+    @objc func moveToCorner() {
+        guard let window = window, let screen = NSScreen.main else { return }
+        let visible = screen.visibleFrame
+        window.setFrameOrigin(NSPoint(x: visible.maxX - window.frame.width - 24,
+                                      y: visible.minY + 24))
+        savePosition()
+        showBubble("我回右下角啦", seconds: 2)
+    }
+
+    @objc func quitApp() {
+        savePosition()
+        NSApp.terminate(nil)
+    }
+
+    func savePosition() {
+        guard let window = window else { return }
+        UserDefaults.standard.set(NSStringFromRect(window.frame), forKey: "PetWindowFrame")
+        UserDefaults.standard.set(Double(petSize), forKey: "PetSize")
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var panel: PetPanel?
+    private var petView: PetView?
+    private var statusItem: NSStatusItem?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        try? FileManager.default.createDirectory(at: supportDir, withIntermediateDirectories: true)
+
+        let savedSize = UserDefaults.standard.double(forKey: "PetSize")
+        let petSize: CGFloat = savedSize > 0 ? CGFloat(savedSize) : 220
+        let height = petSize * 1.25 + 72
+
+        var origin = NSPoint(x: 200, y: 200)
+        if let screen = NSScreen.main {
+            let visible = screen.visibleFrame
+            origin = NSPoint(x: visible.maxX - petSize - 24, y: visible.minY + 24)
+        }
+        if let saved = UserDefaults.standard.string(forKey: "PetWindowFrame") {
+            let rect = NSRectFromString(saved)
+            if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(rect) }) {
+                origin = rect.origin
+            }
+        }
+
+        let panel = PetPanel(
+            contentRect: NSRect(origin: origin, size: NSSize(width: petSize, height: height)),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.isMovableByWindowBackground = false
+        panel.hidesOnDeactivate = false
+
+        let view = PetView(frame: NSRect(x: 0, y: 0, width: petSize, height: height))
+        view.petSize = petSize
+        view.onHideRequest = { [weak self] in self?.togglePanel() }
+        panel.contentView = view
+        panel.orderFrontRegardless()
+        self.panel = panel
+        self.petView = view
+
+        // 菜单栏图标：隐藏宠物后从这里找回来
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let button = item.button {
+            button.image = NSImage(systemSymbolName: "pawprint.fill",
+                                   accessibilityDescription: "Muse 桌面宠物")
+            button.image?.isTemplate = true
+        }
+        let statusMenu = view.buildMenu()
+        statusMenu.title = "MusePetStatus"
+        item.menu = statusMenu
+        self.statusItem = item
+    }
+
+    private func togglePanel() {
+        guard let panel = panel else { return }
+        if panel.isVisible {
+            panel.orderOut(nil)
+        } else {
+            panel.orderFrontRegardless()
+            petView?.play(state: "waking", loop: false)
+            petView?.showBubble("主人，我回来啦", seconds: 2.5)
+        }
+        if let fresh = petView?.buildMenu() { fresh.title = "MusePetStatus"; statusItem?.menu = fresh }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        petView?.savePosition()
+    }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.run()
