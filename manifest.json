@@ -1,6 +1,6 @@
 {
-  "version": "1.6",
-  "notes": "自动获取 Muse 头像作为形象，完整身形，换头像自动跟随",
+  "version": "1.7",
+  "notes": "有新版时宠物气泡提示，更新按钮旁显示新版本号",
   "mainSwiftURL": "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/MusePet/main.swift",
-  "sha256": "c55704b11981ef6853f0cb68a08578d56cff6128df4b6069ebd06e2f68e068f0"
+  "sha256": "6e16008d32c5534d65886707858d1f873d986b3acb757b673d806f3f614c5c77"
 }
