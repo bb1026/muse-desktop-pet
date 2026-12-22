@@ -3,7 +3,7 @@ import CryptoKit
 import AVFoundation
 
 // Muse 桌面宠物 v2.1
-let petVersion = "2.8"
+let petVersion = "2.9"
 let updateManifestURL = "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/manifest.json"
 // - 形象：多套装扮动态帧；「跟随 Muse」时，Muse 通过状态接口推送新装扮后自动切换
 // - 状态接口：~/Library/Application Support/MusePet/status.json（Muse 更新，宠物轮询）
@@ -25,6 +25,8 @@ struct PetStatus: Codable {
     var remoteStatusURL: String?
     var spaces: [String]?
     var lines: [String]?
+    var memories: [String]?
+    var skills: [String]?
 }
 
 enum Mode: String, CaseIterable {
@@ -67,6 +69,19 @@ final class PetView: NSView, NSMenuDelegate {
     var frontCategory: FrontCategory = .other
     var outfitID: String = "follow"
     var latestVersion: String?
+    var petExp: Int { get { UserDefaults.standard.integer(forKey: "PetExp") }
+                      set { UserDefaults.standard.set(newValue, forKey: "PetExp") } }
+    var petLevel: Int { petExp / 100 + 1 }
+    var personality: String { get { UserDefaults.standard.string(forKey: "PetPersonality") ?? "活泼" }
+                              set { UserDefaults.standard.set(newValue, forKey: "PetPersonality") } }
+    func gainExp(_ amount: Int) {
+        let oldLevel = petLevel
+        petExp += amount
+        if petLevel > oldLevel {
+            play(state: "happy", loop: false)
+            showBubble("主人，我升级啦！现在 Lv.\(petLevel)", seconds: 4)
+        }
+    }
     var updateTimer: Timer?
     var lastUpdateCheck: Date = .distantPast
     var talkEnabled = true
@@ -968,8 +983,27 @@ final class PetView: NSView, NSMenuDelegate {
 
     @objc func petMe() {
         lastInteraction = Date()
+        gainExp(5)
         play(state: "happy", loop: false)
         showBubble(lines["touch"]?.randomElement() ?? "主人，我在呢")
+    }
+
+
+    @objc func setPersonality(_ sender: NSMenuItem) {
+        personality = sender.title
+        gainExp(2)
+        showBubble("好，以后我是\(sender.title)性格啦", seconds: 3)
+    }
+
+    @objc func showGrowth() {
+        var text = "Lv.\(petLevel) · \(personality)性格"
+        if let memories = status?.memories, !memories.isEmpty {
+            text += "\n记得：\(memories.prefix(2).joined(separator: "；"))"
+        }
+        if let skills = status?.skills, !skills.isEmpty {
+            text += "\n技能：\(skills.prefix(3).joined(separator: "、"))"
+        }
+        showBubble(text, seconds: 6)
     }
 
     // MARK: - 菜单（右键与菜单栏共用构建）
@@ -987,6 +1021,19 @@ final class PetView: NSView, NSMenuDelegate {
 
         _ = add("打开 Muse 聊天", #selector(openChat))
         _ = add("摸摸我", #selector(petMe))
+        let growthItem = add("成长档案 Lv.\(petLevel)（经验 \(petExp % 100)/100）", #selector(showGrowth))
+        _ = growthItem
+        let personalityMenu = NSMenu()
+        personalityMenu.autoenablesItems = false
+        for name in ["活泼", "温柔", "搞笑", "高冷"] {
+            let item = NSMenuItem(title: name, action: #selector(setPersonality(_:)), keyEquivalent: "")
+            item.target = self
+            item.state = personality == name ? .on : .off
+            personalityMenu.addItem(item)
+        }
+        let personalityItem = NSMenuItem(title: "性格（当前：\(personality)）", action: nil, keyEquivalent: "")
+        personalityItem.submenu = personalityMenu
+        menu.addItem(personalityItem)
 
         if !(status?.spaces ?? spaces).isEmpty {
         let spacesItem = NSMenuItem(title: "查看空间", action: nil, keyEquivalent: "")

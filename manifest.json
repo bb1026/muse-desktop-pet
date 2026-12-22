@@ -1,6 +1,6 @@
 {
-  "version": "2.8",
-  "notes": "台词由 Muse 定期生成同步，不再固定几句",
+  "version": "2.9",
+  "notes": "宠物成长系统：性格、经验等级、记忆技能同步",
   "mainSwiftURL": "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/MusePet/main.swift",
-  "sha256": "dd65b45e7b2be11c176afa674a03060f59dcebefb1e2e2c3c85713f41fe8e441"
+  "sha256": "cd5f8221086a50fb6bfc41f6ab7a024400750d32b0933d4c47f5076e436cb5eb"
 }
