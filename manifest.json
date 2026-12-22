@@ -1,6 +1,6 @@
 {
-  "version": "1.4",
-  "notes": "修复空间同步编译错误",
+  "version": "1.5",
+  "notes": "修复旧装扮名导致宠物隐形，自动回退形象",
   "mainSwiftURL": "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/MusePet/main.swift",
-  "sha256": "c617bf55131b891989b52b88cf8f47f62e54d88f0470564e598541e6db4f2b56"
+  "sha256": "65ca8350fae2d1da91770abb65ea6961187f1757ccae3a5a8b2613f5948f8049"
 }
