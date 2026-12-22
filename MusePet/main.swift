@@ -2,7 +2,7 @@ import AppKit
 import CryptoKit
 
 // Muse 桌面宠物 v2.1
-let petVersion = "1.4"
+let petVersion = "1.5"
 let updateManifestURL = "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/manifest.json"
 // - 形象：多套装扮动态帧；「跟随 Muse」时，Muse 通过状态接口推送新装扮后自动切换
 // - 状态接口：~/Library/Application Support/MusePet/status.json（Muse 更新，宠物轮询）
@@ -203,7 +203,17 @@ final class PetView: NSView, NSMenuDelegate {
             if let newest = localOutfits().first { return newest.id }
             return "default"
         }
-        return outfitID
+        // 旧版留下的装扮名在本版不存在时，自动回退，避免宠物隐形
+        if outfitID.hasPrefix("local:") {
+            let name = String(outfitID.dropFirst(6))
+            let idle = supportDir.appendingPathComponent("Outfits/\(name)/idle")
+            if FileManager.default.fileExists(atPath: idle.path) { return outfitID }
+        } else if let resourceURL = Bundle.main.resourceURL {
+            let idle = resourceURL.appendingPathComponent("Outfits/\(outfitID)/idle")
+            if FileManager.default.fileExists(atPath: idle.path) { return outfitID }
+        }
+        if let newest = localOutfits().first { return newest.id }
+        return "default"
     }
 
     private func frames(for state: String) -> [NSImage] {
