@@ -1,6 +1,6 @@
 {
-  "version": "2.6",
-  "notes": "待机形象会动，统一身高",
+  "version": "2.7",
+  "notes": "待机全身动态，腿回来了",
   "mainSwiftURL": "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/MusePet/main.swift",
-  "sha256": "5205758610127e8f1bd67f2381691bf4a3a53b753337b4d75a3bad04a06287a3"
+  "sha256": "7748f933ca89d947eef1256ff51e618930e9b8babeedd4ca0dcf141d9b8d30c3"
 }
