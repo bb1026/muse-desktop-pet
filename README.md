@@ -12,6 +12,12 @@
 - 离线可用：全部本地运行，信息用本地缓存
 
 ## 安装
+一键安装（推荐）：打开「终端」，粘贴这一行回车，不用下载解压，也不会被 macOS 拦：
+```bash
+curl -fsSL https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/install.sh | zsh
+```
+
+手动安装：
 1. 在 Releases 下载发布包并解压
 2. 双击「安装.command」，等编译完，宠物自动出现在桌面，菜单栏有爪子图标
 需要 macOS 13+ 和 Xcode 命令行工具（没有的话系统会提示安装）。
