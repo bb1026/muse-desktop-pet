@@ -1,6 +1,6 @@
 {
-  "version": "2.3",
-  "notes": "修复自动头像放大裁边，完整显示",
+  "version": "2.4",
+  "notes": "自动头像整帧完整显示，不裁边",
   "mainSwiftURL": "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/MusePet/main.swift",
-  "sha256": "b1b0b2192898797d36c88de570b930fe2f1393bf6b4a115c02188f315a4e28a9"
+  "sha256": "0fc8bd28e76b7525c7477fcf284d565425661f191102d27c72f055fd5f1e7858"
 }

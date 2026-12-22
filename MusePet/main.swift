@@ -3,7 +3,7 @@ import CryptoKit
 import AVFoundation
 
 // Muse 桌面宠物 v2.1
-let petVersion = "2.3"
+let petVersion = "2.4"
 let updateManifestURL = "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/manifest.json"
 // - 形象：多套装扮动态帧；「跟随 Muse」时，Muse 通过状态接口推送新装扮后自动切换
 // - 状态接口：~/Library/Application Support/MusePet/status.json（Muse 更新，宠物轮询）
@@ -693,12 +693,12 @@ final class PetView: NSView, NSMenuDelegate {
     func maybeGenerateAutoAvatar() {
         let signature = avatarSignature()
         guard signature.contains(where: { $0 != "0" }),
-              UserDefaults.standard.string(forKey: "PetAvatarSignature") != signature + "|full4",
+              UserDefaults.standard.string(forKey: "PetAvatarSignature") != signature + "|full5",
               FileManager.default.fileExists(atPath: avatarCacheDir.appendingPathComponent("avatar_image.webp").path)
         else { return }
         Task.detached(priority: .utility) { [weak self] in
             guard let self = self, await self.generateAutoAvatar() else { return }
-            UserDefaults.standard.set(signature + "|full4", forKey: "PetAvatarSignature")
+            UserDefaults.standard.set(signature + "|full5", forKey: "PetAvatarSignature")
             DispatchQueue.main.async {
                 self.frameCache.removeAll()
                 self.play(state: "happy", loop: false)
@@ -764,7 +764,7 @@ final class PetView: NSView, NSMenuDelegate {
         else { return nil }
         // 动态帧本身是完整身形，放大居中填满画布
         _ = legs
-        context.draw(transparent, in: CGRect(x: -10, y: 30, width: 340, height: 340))
+        context.draw(transparent, in: CGRect(x: 0, y: 40, width: 320, height: 320))
         return context.makeImage()
     }
 
