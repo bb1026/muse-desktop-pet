@@ -3,7 +3,7 @@ import CryptoKit
 import AVFoundation
 
 // Muse 桌面宠物 v2.1
-let petVersion = "3.0"
+let petVersion = "3.1"
 let updateManifestURL = "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/manifest.json"
 // - 形象：多套装扮动态帧；「跟随 Muse」时，Muse 通过状态接口推送新装扮后自动切换
 // - 状态接口：~/Library/Application Support/MusePet/status.json（Muse 更新，宠物轮询）
@@ -26,6 +26,8 @@ struct PetStatus: Codable {
     var spaces: [String]?
     var lines: [String]?
     var memories: [String]?
+    var choices: [[String]]?
+    var weather: String?
     var skills: [String]?
 }
 
@@ -48,6 +50,8 @@ final class PetPanel: NSPanel {
 final class PetView: NSView, NSMenuDelegate {
     private let imageView = NSImageView()
     private let bubble = NSTextField(labelWithString: "")
+    private let choiceA = NSButton(title: "", target: nil, action: nil)
+    private let choiceB = NSButton(title: "", target: nil, action: nil)
     private var frameCache: [String: [NSImage]] = [:]
     private var currentState = "idle"
     private var frameIndex = 0
@@ -93,7 +97,6 @@ final class PetView: NSView, NSMenuDelegate {
     var petSize: CGFloat = 220 { didSet { layoutPet() } }
 
     let bundledOutfits: [(id: String, name: String)] = [
-        ("follow", "跟随我的 Muse"),
         ("default", "默认形象")
     ]
     let spaces: [String] = []
@@ -140,6 +143,14 @@ final class PetView: NSView, NSMenuDelegate {
         bubble.layer?.shadowOffset = NSSize(width: 0, height: -2)
         bubble.isHidden = true
         addSubview(bubble)
+        for button in [choiceA, choiceB] {
+            button.bezelStyle = .rounded
+            button.font = .systemFont(ofSize: 12, weight: .medium)
+            button.isHidden = true
+            addSubview(button)
+        }
+        choiceA.target = self; choiceA.action = #selector(chooseA)
+        choiceB.target = self; choiceB.action = #selector(chooseB)
 
         if let savedMode = UserDefaults.standard.string(forKey: "PetMode"),
            let m = Mode(rawValue: savedMode) { mode = m }
@@ -162,6 +173,74 @@ final class PetView: NSView, NSMenuDelegate {
         RunLoop.main.add(st, forMode: .common)
         statusTimer = st
 
+
+        // 快捷键：Option+C 召唤到鼠标旁，Option+H 一键隐身
+        NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self = self, event.modifierFlags.contains(.option) else { return }
+            if event.charactersIgnoringModifiers == "c" {
+                let mouse = NSEvent.mouseLocation
+                self.window?.setFrameOrigin(NSPoint(x: mouse.x - 60, y: mouse.y - 60))
+                self.window?.orderFrontRegardless()
+                self.showBubble("主人，我来啦", seconds: 2)
+            } else if event.charactersIgnoringModifiers == "h" {
+                self.toggleHide()
+            }
+        }
+        // 剪贴板吐槽
+        var lastChangeCount = NSPasteboard.general.changeCount
+        Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            let count = NSPasteboard.general.changeCount
+            guard count != lastChangeCount else { return }
+            lastChangeCount = count
+            if let text = NSPasteboard.general.string(forType: .string), text.count > 200 {
+                self?.showBubble("主人复制了好长一段，我帮你看着", seconds: 3.5)
+            }
+        }
+        // 健康提醒
+        let healthLines = ["主人，喝口水吧", "站起来活动一下啦", "眨眨眼，看看远处", "伸个懒腰，休息一分钟"]
+        Timer.scheduledTimer(withTimeInterval: 45 * 60, repeats: true) { [weak self] _ in
+            self?.showBubble(healthLines.randomElement()!, seconds: 5)
+            self?.gainExp(1)
+        }
+        // 昼夜：晚上打哈欠
+        let hour = Calendar.current.component(.hour, from: Date())
+        if hour >= 22 || hour < 6 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                self?.showBubble("夜深啦，我戴睡帽陪你 🥱", seconds: 4)
+            }
+        }
+
+        // 到处乱跑、翻东西、看软件
+        Timer.scheduledTimer(withTimeInterval: 45, repeats: true) { [weak self] _ in
+            guard let self = self, let window = self.window, window.isVisible,
+                  self.mode == .auto || self.mode == .play else { return }
+            let screen = NSScreen.main?.visibleFrame ?? .zero
+            let x = CGFloat.random(in: screen.minX...(screen.maxX - window.frame.width))
+            let y = CGFloat.random(in: screen.minY...(screen.maxY - window.frame.height))
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 1.6
+                window.animator().setFrameOrigin(NSPoint(x: x, y: y))
+            }
+            let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? "桌面"
+            let comments = ["我去那边翻翻看", "主人你在用\(appName)呀", "这边风景不错", "偷偷看一眼你在干嘛", "跑一圈活动活动"]
+            self.showBubble(comments.randomElement()!, seconds: 3)
+            self.gainExp(1)
+        }
+
+        // 天气伴侣 + 音乐律动
+        Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
+            guard let self = self, self.window?.isVisible == true, UserDefaults.standard.object(forKey: "PetWeather") as? Bool ?? true else { return }
+            if let weather = self.status?.weather, !weather.isEmpty {
+                self.showBubble(weather, seconds: 5)
+            }
+        }
+        Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
+            guard let self = self, self.window?.isVisible == true, UserDefaults.standard.object(forKey: "PetMusic") as? Bool ?? true else { return }
+            let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
+            if ["Music", "音乐", "Spotify", "网易云音乐", "QQ音乐"].contains(app) {
+                self.play(state: "happy", loop: false)
+            }
+        }
         scheduleTalk()
         schedulePlay()
 
@@ -221,6 +300,10 @@ final class PetView: NSView, NSMenuDelegate {
 
     /// 跟随 Muse 时：有 Muse 推送的新装扮就用最新的，否则用内置当前形象
     private func effectiveOutfitID() -> String {
+        if outfitID == "default" {
+            let auto = supportDir.appendingPathComponent("Outfits/自动头像/idle")
+            if FileManager.default.fileExists(atPath: auto.path) { return "local:自动头像" }
+        }
         if outfitID == "follow" {
             if let newest = localOutfits().first { return newest.id }
             return "default"
@@ -331,6 +414,37 @@ final class PetView: NSView, NSMenuDelegate {
         }
     }
 
+
+    private var choiceReplies: (String, String) = ("", "")
+
+    func askChoice() {
+        let fallback: [[String]] = [["主人，今天累不累？", "有点累", "不累", "那我陪你歇会儿", "主人真有精神"]]
+        let pool = (status?.choices?.filter { $0.count >= 5 } ?? []) + fallback
+        let picked = pool.randomElement()!
+        let q = (picked[0], picked[1], picked[2], picked[3], picked[4])
+        choiceReplies = (q.3, q.4)
+        showBubble(q.0, seconds: 15)
+        choiceA.title = q.1; choiceB.title = q.2
+        let w = bounds.width
+        choiceA.frame = NSRect(x: w / 2 - 92, y: bounds.height - 92, width: 88, height: 26)
+        choiceB.frame = NSRect(x: w / 2 + 4, y: bounds.height - 92, width: 88, height: 26)
+        choiceA.isHidden = false; choiceB.isHidden = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+            self?.choiceA.isHidden = true; self?.choiceB.isHidden = true
+        }
+    }
+
+    @objc func chooseA() { answerChoice(choiceReplies.0) }
+    @objc func chooseB() { answerChoice(choiceReplies.1) }
+
+    private func answerChoice(_ reply: String) {
+        choiceA.isHidden = true; choiceB.isHidden = true
+        lastInteraction = Date()
+        gainExp(3)
+        play(state: "happy", loop: false)
+        showBubble(reply, seconds: 3.5)
+    }
+
     private func scheduleTalk() {
         talkTimer?.invalidate()
         let t = Timer(timeInterval: Double.random(in: 240...480), repeats: false) { [weak self] _ in
@@ -338,7 +452,9 @@ final class PetView: NSView, NSMenuDelegate {
             if self.talkEnabled, self.window?.isVisible == true {
                 let bored = Date().timeIntervalSince(self.lastInteraction) > 900
                 let key = bored ? "bored" : self.lineKey()
-                if let synced = self.status?.lines, !synced.isEmpty, Bool.random() {
+                if Int.random(in: 0..<3) == 0 {
+                    self.askChoice()
+                } else if let synced = self.status?.lines, !synced.isEmpty, Bool.random() {
                     self.showBubble(synced.randomElement()!)
                 } else if let line = self.lines[key]?.randomElement() {
                     self.showBubble(line, seconds: 4)
@@ -383,6 +499,14 @@ final class PetView: NSView, NSMenuDelegate {
         let targetY = CGFloat.random(in: visible.minY...(visible.minY + visible.height * 0.45))
         facingLeft = targetX < window.frame.origin.x
         applyFacing()
+        // 走动时上下颠，像迈步
+        var steps = 0
+        Timer.scheduledTimer(withTimeInterval: 0.18, repeats: true) { timer in
+            steps += 1
+            if steps > 12 { timer.invalidate(); return }
+            let bob = steps % 2 == 0 ? 6.0 : -6.0
+            self.imageView.layer?.transform = CATransform3DMakeTranslation(0, bob, 0)
+        }
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 2.2
             ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -413,7 +537,7 @@ final class PetView: NSView, NSMenuDelegate {
             try? data.write(to: cacheURL)
         }
         fetchRemoteStatusIfNeeded()
-        if let alert = decoded.alert, !alert.isEmpty, alert != lastAlert {
+        if let alert = decoded.alert, !alert.isEmpty, alert != lastAlert, !(alert.contains("🌧") && !(UserDefaults.standard.object(forKey: "PetWeather") as? Bool ?? true)) {
             lastAlert = alert
             if !first {
                 play(state: "happy", loop: false)
@@ -452,7 +576,7 @@ final class PetView: NSView, NSMenuDelegate {
                 try? data.write(to: cacheURL)
                 let localURL = supportDir.appendingPathComponent("status.json")
                 try? data.write(to: localURL)
-                if let alert = decoded.alert, !alert.isEmpty, alert != self.lastAlert {
+                if let alert = decoded.alert, !alert.isEmpty, alert != self.lastAlert, !(alert.contains("🌧") && !(UserDefaults.standard.object(forKey: "PetWeather") as? Bool ?? true)) {
                     self.lastAlert = alert
                     self.play(state: "happy", loop: false)
                     self.showBubble(alert, seconds: 6)
@@ -486,8 +610,8 @@ final class PetView: NSView, NSMenuDelegate {
         lastRemoteFetch = .distantPast
         fetchRemoteStatusIfNeeded()
         play(state: "making", loop: false)
-        showBubble("主人，我去问 Muse 更新词元", seconds: 3)
         openChat()
+        showBubble("正在更新词元，等 Muse 同步…", seconds: 5)
     }
 
     // MARK: - 在线更新
@@ -909,11 +1033,23 @@ final class PetView: NSView, NSMenuDelegate {
 
     @objc func openChat() {
         lastInteraction = Date()
+        let museRunning = NSWorkspace.shared.runningApplications.contains {
+            $0.bundleIdentifier == "com.meta.endo"
+        }
+        if !museRunning {
+            showBubble("主人，Muse 软件退出了，我帮你打开", seconds: 4)
+        }
+        // 用 Muse 的 hatch:// 协议唤醒窗口
+        if let url = URL(string: "hatch://") {
+            NSWorkspace.shared.open(url)
+            showBubble("来啦，主人", seconds: 2)
+            return
+        }
         // 找到正在运行的 Muse 并把窗口拉到最前
         for app in NSWorkspace.shared.runningApplications {
             let name = (app.localizedName ?? "").lowercased()
             let bundle = (app.bundleIdentifier ?? "").lowercased()
-            if name == "muse" || bundle.contains("muse") || bundle.contains("hatch") {
+            if name == "muse" || bundle == "com.meta.endo" || bundle.contains("muse") {
                 app.unhide()
                 app.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
                 showBubble("来啦，主人", seconds: 2)
@@ -987,7 +1123,11 @@ final class PetView: NSView, NSMenuDelegate {
         lastInteraction = Date()
         gainExp(5)
         play(state: "happy", loop: false)
-        showBubble(lines["touch"]?.randomElement() ?? "主人，我在呢")
+        if let aiLines = status?.lines, !aiLines.isEmpty, Bool.random() {
+            showBubble(aiLines.randomElement()!)
+        } else {
+            showBubble(lines["touch"]?.randomElement() ?? "主人，我在呢")
+        }
     }
 
 
@@ -1008,6 +1148,28 @@ final class PetView: NSView, NSMenuDelegate {
         showBubble(text, seconds: 6)
     }
 
+
+
+    @objc func toggleWeather() {
+        let on = UserDefaults.standard.object(forKey: "PetWeather") as? Bool ?? true
+        UserDefaults.standard.set(!on, forKey: "PetWeather")
+        showBubble(!on ? "天气播报开啦" : "天气播报关啦", seconds: 2.5)
+    }
+
+    @objc func toggleMusic() {
+        let on = UserDefaults.standard.object(forKey: "PetMusic") as? Bool ?? true
+        UserDefaults.standard.set(!on, forKey: "PetMusic")
+        showBubble(!on ? "音乐互动开啦" : "音乐互动关啦", seconds: 2.5)
+    }
+
+    @objc func copyMusePrompt() {
+        let text = "我装了 Muse 桌面宠物。以后定期把台词、互动问题、词元、任务、空间同步到我 Mac 的 ~/Library/Application Support/MusePet/status.json，性格语气跟随你在软件里的设置；换形象时生成形象包 zip 放进 ~/Library/Application Support/MusePet/Outfits/。"
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        openChat()
+        showBubble("复制好啦，粘贴发给 Muse", seconds: 4)
+    }
+
     // MARK: - 菜单（右键与菜单栏共用构建）
 
     func buildMenu() -> NSMenu {
@@ -1023,23 +1185,15 @@ final class PetView: NSView, NSMenuDelegate {
 
         _ = add("打开 Muse 聊天", #selector(openChat))
         _ = add("摸摸我", #selector(petMe))
-        let growthItem = add("成长档案 Lv.\(petLevel)（经验 \(petExp % 100)/100）", #selector(showGrowth))
-        _ = growthItem
-        let personalityMenu = NSMenu()
-        personalityMenu.autoenablesItems = false
-        for name in ["活泼", "温柔", "搞笑", "高冷"] {
-            let item = NSMenuItem(title: name, action: #selector(setPersonality(_:)), keyEquivalent: "")
-            item.target = self
-            item.state = personality == name ? .on : .off
-            personalityMenu.addItem(item)
-        }
-        let personalityItem = NSMenuItem(title: "性格（当前：\(personality)）", action: nil, keyEquivalent: "")
-        personalityItem.submenu = personalityMenu
-        menu.addItem(personalityItem)
 
         if !(status?.spaces ?? spaces).isEmpty {
         let spacesItem = NSMenuItem(title: "查看空间", action: nil, keyEquivalent: "")
         let spacesMenu = NSMenu()
+        spacesMenu.autoenablesItems = false
+        let hint = NSMenuItem(title: "只能拉起窗口，请手动打开空间", action: nil, keyEquivalent: "")
+        hint.isEnabled = false
+        spacesMenu.addItem(hint)
+        spacesMenu.addItem(.separator())
         for name in (status?.spaces ?? spaces) { _ = add(name, #selector(openSpace(_:)), to: spacesMenu) }
         spacesItem.submenu = spacesMenu
         menu.addItem(spacesItem)
@@ -1092,6 +1246,11 @@ final class PetView: NSView, NSMenuDelegate {
 
         let outfitItem = NSMenuItem(title: "更换装扮", action: nil, keyEquivalent: "")
         let outfitMenu = NSMenu()
+        outfitMenu.autoenablesItems = false
+        let outfitHint = NSMenuItem(title: "可由 Muse 生成形象并自动导入", action: nil, keyEquivalent: "")
+        outfitHint.isEnabled = false
+        outfitMenu.addItem(outfitHint)
+        outfitMenu.addItem(.separator())
         for outfit in bundledOutfits {
             let item = add(outfit.name, #selector(selectOutfit(_:)), to: outfitMenu)
             item.representedObject = outfit.id
@@ -1104,6 +1263,13 @@ final class PetView: NSView, NSMenuDelegate {
         }
         outfitItem.submenu = outfitMenu
         menu.addItem(outfitItem)
+        _ = add("复制提示语发给 Muse（让它同步宠物）", #selector(copyMusePrompt))
+        let weatherOn = UserDefaults.standard.object(forKey: "PetWeather") as? Bool ?? true
+        let weatherItem = add("天气播报：\(weatherOn ? "开" : "关")", #selector(toggleWeather))
+        weatherItem.state = weatherOn ? .on : .off
+        let musicOn = UserDefaults.standard.object(forKey: "PetMusic") as? Bool ?? true
+        let musicItem = add("音乐互动：\(musicOn ? "开" : "关")", #selector(toggleMusic))
+        musicItem.state = musicOn ? .on : .off
 
         let talkItem = add(talkEnabled ? "随机说话：开" : "随机说话：关", #selector(toggleTalk))
         talkItem.state = talkEnabled ? .on : .off
@@ -1123,12 +1289,6 @@ final class PetView: NSView, NSMenuDelegate {
         let intervalItem = NSMenuItem(title: "自动检查更新", action: nil, keyEquivalent: "")
         intervalItem.submenu = intervalMenu
         menu.addItem(intervalItem)
-        let upItem = add("变大一点", #selector(scaleUp))
-        upItem.isEnabled = petSize < (sizes.last ?? petSize) - 1
-        let downItem = add("变小一点", #selector(scaleDown))
-        downItem.isEnabled = petSize > (sizes.first ?? petSize) + 1
-        let defaultItem = add("恢复默认大小", #selector(scaleDefault))
-        defaultItem.isEnabled = abs(petSize - 185) > 1
         _ = add("回到右下角", #selector(moveToCorner))
         _ = add(window?.isVisible == true ? "隐藏宠物" : "显示宠物", #selector(toggleHide))
         menu.addItem(.separator())
@@ -1146,6 +1306,7 @@ final class PetView: NSView, NSMenuDelegate {
             menu.addItem(item)
         }
     }
+
 
     override func rightMouseDown(with event: NSEvent) {
         lastInteraction = Date()
@@ -1232,6 +1393,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // 单实例：已有宠物在跑就退出新的
+        let others = NSWorkspace.shared.runningApplications.filter {
+            $0.bundleIdentifier == Bundle.main.bundleIdentifier && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        }
+        if !others.isEmpty { NSApp.terminate(nil); return }
         NSApp.setActivationPolicy(.accessory)
         try? FileManager.default.createDirectory(at: supportDir, withIntermediateDirectories: true)
 
@@ -1274,9 +1440,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 菜单栏图标：隐藏宠物后从这里找回来
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            button.image = NSImage(systemSymbolName: "pawprint.fill",
-                                   accessibilityDescription: "Muse 桌面宠物")
-            button.image?.isTemplate = true
+            button.image = nil
+            button.title = "🐾"
         }
         let statusMenu = view.buildMenu()
         statusMenu.title = "MusePetStatus"

@@ -1,6 +1,6 @@
 {
-  "version": "3.0",
-  "notes": "修复自动头像抽帧全是同一张，真正动起来；成长系统",
+  "version": "3.1",
+  "notes": "互动选择、天气音乐开关、复制提示语、单实例、走动颠步",
   "mainSwiftURL": "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/MusePet/main.swift",
-  "sha256": "b8581e29331bef8be8135189f200af8b44e28845ef1d476b584fbb117e9c6859"
+  "sha256": "3aaa018b927e2dd51ec2f105003cf49779ccdf96246a34dcbf8604f11ba3cb00"
 }

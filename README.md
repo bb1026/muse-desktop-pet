@@ -76,3 +76,11 @@ xattr -dr com.apple.quarantine ~/Desktop/Muse桌面宠物公开版
 
 ## 卸载
 右键退出宠物，删掉 `~/Applications/MusePet.app`。
+
+## 让你的 Muse 知道你有桌面宠物
+
+装好后，在 Muse 聊天里发这一句：
+
+> 我装了 Muse 桌面宠物。以后定期把台词、互动问题、词元、任务、空间同步到我 Mac 的 `~/Library/Application Support/MusePet/status.json`，性格语气跟随你在软件里的设置；换形象时生成形象包 zip 放进 `~/Library/Application Support/MusePet/Outfits/`。
+
+你的 Muse 会记住，之后自动同步，宠物随机抽台词和问题跟你互动。

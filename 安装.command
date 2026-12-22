@@ -1,15 +1,16 @@
 #!/bin/zsh
-# Muse 桌面宠物 v3.0 安装：本地编译成 App，装到 ~/Applications 并打开。
+# Muse 桌面宠物 v3.1 安装：本地编译成 App，装到 ~/Applications 并打开。
 set -e
 cd "$(dirname "$0")"
 
 APP_DIR="$HOME/Applications/MusePet.app"
 SUPPORT_DIR="$HOME/Library/Application Support/MusePet"
-echo "正在做你的 Muse 桌面宠物 v3.0…"
+echo "正在做你的 Muse 桌面宠物 v3.1…"
 
 # 关掉旧版
-pkill -x MusePet 2>/dev/null || true
-sleep 1
+pkill -9 -f MusePet 2>/dev/null || true
+killall -9 MusePet 2>/dev/null || true
+sleep 2
 
 rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources" "$SUPPORT_DIR/Outfits"
