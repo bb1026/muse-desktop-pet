@@ -1,6 +1,6 @@
 {
-  "version": "2.1",
-  "notes": "点击空间/聊天拉起 Muse 窗口，大小到限按钮变灰，加恢复默认大小",
+  "version": "2.2",
+  "notes": "大小按钮到限真正变灰",
   "mainSwiftURL": "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/MusePet/main.swift",
-  "sha256": "bfc20482cb8320fe5ed707721941ee58f8c1d12222b19c8ef6c4d8648ea127dc"
+  "sha256": "93f79ab4f8293c50b55742357fb03a5970b24b5c2c2b763be6ba95d69c233fa3"
 }

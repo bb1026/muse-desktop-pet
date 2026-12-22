@@ -3,7 +3,7 @@ import CryptoKit
 import AVFoundation
 
 // Muse 桌面宠物 v2.1
-let petVersion = "2.1"
+let petVersion = "2.2"
 let updateManifestURL = "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/manifest.json"
 // - 形象：多套装扮动态帧；「跟随 Muse」时，Muse 通过状态接口推送新装扮后自动切换
 // - 状态接口：~/Library/Application Support/MusePet/status.json（Muse 更新，宠物轮询）
@@ -932,6 +932,7 @@ final class PetView: NSView, NSMenuDelegate {
 
     func buildMenu() -> NSMenu {
         let menu = NSMenu()
+        menu.autoenablesItems = false
         menu.delegate = self
         func add(_ title: String, _ action: Selector, to parent: NSMenu = menu) -> NSMenuItem {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
