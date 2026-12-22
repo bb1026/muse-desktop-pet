@@ -1,6 +1,6 @@
 {
-  "version": "1.0",
-  "notes": "公开版首发",
+  "version": "1.1",
+  "notes": "查看空间支持同步自己的空间名",
   "mainSwiftURL": "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/MusePet/main.swift",
-  "sha256": "9fc003f7ebb7fd5cd6e0100eaeab2a3859ab8f1625b9549605bee0ff8130d99f"
+  "sha256": "2e3bc962e876b4f9197c1040f3eb5d95e6d92b3859e52679b85dce1009d2e795"
 }

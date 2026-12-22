@@ -55,10 +55,12 @@ xattr -dr com.apple.quarantine ~/Desktop/Muse桌面宠物公开版
   "resetText": "2026-01-08 13:21 重置周额度",
   "tasks": [{"name": "每日任务", "status": "每天 10:07"}],
   "alert": "有新提醒时写这里，宠物会气泡提示",
-  "outfit": "follow"
+  "outfit": "follow",
+  "spaces": ["我的空间1", "我的空间2"]
 }
 ```
-点「更新词元」时宠物会写 `refresh-request.json` 并打开 Muse 聊天，
+`spaces` 写你自己的空间名（每人不一样），宠物右键「查看空间」就会显示你的空间，
+点击打开 Muse 并提示打开哪个。点「更新词元」时宠物会写 `refresh-request.json` 并打开 Muse 聊天，
 你的 Muse 看到后更新 status.json 即可。离线时宠物用 `status-cache.json` 缓存。
 
 ## 卸载
