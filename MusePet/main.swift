@@ -3,7 +3,7 @@ import CryptoKit
 import AVFoundation
 
 // Muse 桌面宠物 v2.1
-let petVersion = "1.7"
+let petVersion = "1.8"
 let updateManifestURL = "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/manifest.json"
 // - 形象：多套装扮动态帧；「跟随 Muse」时，Muse 通过状态接口推送新装扮后自动切换
 // - 状态接口：~/Library/Application Support/MusePet/status.json（Muse 更新，宠物轮询）
@@ -669,12 +669,12 @@ final class PetView: NSView, NSMenuDelegate {
     func maybeGenerateAutoAvatar() {
         let signature = avatarSignature()
         guard signature.contains(where: { $0 != "0" }),
-              UserDefaults.standard.string(forKey: "PetAvatarSignature") != signature,
+              UserDefaults.standard.string(forKey: "PetAvatarSignature") != signature + "|legs2",
               FileManager.default.fileExists(atPath: avatarCacheDir.appendingPathComponent("avatar_image.webp").path)
         else { return }
         Task.detached(priority: .utility) { [weak self] in
             guard let self = self, await self.generateAutoAvatar() else { return }
-            UserDefaults.standard.set(signature, forKey: "PetAvatarSignature")
+            UserDefaults.standard.set(signature + "|legs2", forKey: "PetAvatarSignature")
             DispatchQueue.main.async {
                 self.frameCache.removeAll()
                 self.play(state: "happy", loop: false)
@@ -726,11 +726,12 @@ final class PetView: NSView, NSMenuDelegate {
               let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         let w = CGFloat(cg.width), h = CGFloat(cg.height)
         let rect = CGRect(x: w * 0.22, y: h * 0.81, width: w * 0.56, height: h * 0.19)
-        return cg.cropping(to: rect)
+        guard let cropped = cg.cropping(to: rect) else { return nil }
+        return removeWhiteBackground(cropped, width: cropped.width, height: cropped.height)
     }
 
     private func composeFullBody(frame: CGImage, legs: CGImage) -> CGImage? {
-        guard let transparent = removeWhiteBackground(frame) else { return nil }
+        guard let transparent = removeWhiteBackground(frame, width: 300, height: 300) else { return nil }
         let width = 320, height = 400
         guard let context = CGContext(data: nil, width: width, height: height,
                                       bitsPerComponent: 8, bytesPerRow: 0,
@@ -738,36 +739,35 @@ final class PetView: NSView, NSMenuDelegate {
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
         // 腿在后层（完整身形），动态帧在前层顶部
-        let legsWidth: CGFloat = 200
+        let legsWidth: CGFloat = 190
         let legsHeight = legsWidth * CGFloat(legs.height) / CGFloat(legs.width)
         context.draw(legs, in: CGRect(x: (320 - legsWidth) / 2,
-                                      y: 400 - 285 - legsHeight,
+                                      y: 400 - 268 - legsHeight,
                                       width: legsWidth, height: legsHeight))
         context.draw(transparent, in: CGRect(x: 10, y: 100, width: 300, height: 300))
         return context.makeImage()
     }
 
-    private func removeWhiteBackground(_ image: CGImage) -> CGImage? {
-        let size = 300
-        guard let context = CGContext(data: nil, width: size, height: size,
-                                      bitsPerComponent: 8, bytesPerRow: size * 4,
+    private func removeWhiteBackground(_ image: CGImage, width: Int, height: Int) -> CGImage? {
+        guard let context = CGContext(data: nil, width: width, height: height,
+                                      bitsPerComponent: 8, bytesPerRow: width * 4,
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
               let data = context.data else { return nil }
-        context.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         let bytesPerRow = context.bytesPerRow
-        let pixels = data.bindMemory(to: UInt8.self, capacity: bytesPerRow * size)
+        let pixels = data.bindMemory(to: UInt8.self, capacity: bytesPerRow * height)
         func isWhite(_ x: Int, _ y: Int) -> Bool {
             let i = y * bytesPerRow + x * 4
             return pixels[i] > 235 && pixels[i + 1] > 235 && pixels[i + 2] > 235
         }
-        var visited = [Bool](repeating: false, count: size * size)
+        var visited = [Bool](repeating: false, count: width * height)
         var stack: [(Int, Int)] = []
-        for x in 0..<size { stack.append((x, 0)); stack.append((x, size - 1)) }
-        for y in 0..<size { stack.append((0, y)); stack.append((size - 1, y)) }
+        for x in 0..<width { stack.append((x, 0)); stack.append((x, height - 1)) }
+        for y in 0..<height { stack.append((0, y)); stack.append((width - 1, y)) }
         while let (x, y) = stack.popLast() {
-            if x < 0 || y < 0 || x >= size || y >= size { continue }
-            let idx = y * size + x
+            if x < 0 || y < 0 || x >= width || y >= height { continue }
+            let idx = y * width + x
             if visited[idx] || !isWhite(x, y) { continue }
             visited[idx] = true
             let i = y * bytesPerRow + x * 4
