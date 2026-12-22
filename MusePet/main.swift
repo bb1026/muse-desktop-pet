@@ -3,7 +3,7 @@ import CryptoKit
 import AVFoundation
 
 // Muse 桌面宠物 v2.1
-let petVersion = "1.8"
+let petVersion = "1.9"
 let updateManifestURL = "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/manifest.json"
 // - 形象：多套装扮动态帧；「跟随 Muse」时，Muse 通过状态接口推送新装扮后自动切换
 // - 状态接口：~/Library/Application Support/MusePet/status.json（Muse 更新，宠物轮询）
@@ -66,6 +66,8 @@ final class PetView: NSView, NSMenuDelegate {
     var frontCategory: FrontCategory = .other
     var outfitID: String = "follow"
     var latestVersion: String?
+    var updateTimer: Timer?
+    var lastUpdateCheck: Date = .distantPast
     var talkEnabled = true
     var status: PetStatus?
     private var lastAlert: String?
@@ -130,8 +132,7 @@ final class PetView: NSView, NSMenuDelegate {
 
         unzipOutfitPacks()
         maybeGenerateAutoAvatar()
-        checkUpdateSilently()
-        Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in self?.checkUpdateSilently() }
+        scheduleUpdateChecks()
         layoutPet()
         play(state: "waking", loop: false)
         showBubble("主人，我来啦 ❣️", seconds: 3.5)
@@ -492,7 +493,30 @@ final class PetView: NSView, NSMenuDelegate {
     }
 
 
+
+    private var updateInterval: Int {
+        let saved = UserDefaults.standard.object(forKey: "PetUpdateInterval") as? Int
+        return saved ?? 3600
+    }
+
+    private func scheduleUpdateChecks() {
+        updateTimer?.invalidate()
+        checkUpdateSilently()
+        let interval = updateInterval
+        guard interval > 0 else { return }
+        updateTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(interval), repeats: true) { [weak self] _ in
+            self?.checkUpdateSilently()
+        }
+    }
+
+    @objc func setUpdateInterval(_ sender: NSMenuItem) {
+        UserDefaults.standard.set(sender.tag, forKey: "PetUpdateInterval")
+        scheduleUpdateChecks()
+        showBubble(sender.tag == 0 ? "自动检查更新已关闭" : "好，我会定时检查新版本", seconds: 2.5)
+    }
+
     private func checkUpdateSilently() {
+        lastUpdateCheck = Date()
         guard let url = URL(string: updateManifestURL + "?t=\(Int(Date().timeIntervalSince1970))") else { return }
         var request = URLRequest(url: url)
         request.timeoutInterval = 10
@@ -989,6 +1013,17 @@ final class PetView: NSView, NSMenuDelegate {
         let updateTitle = (latestVersion != nil && isNewer(latestVersion!, than: petVersion))
             ? "检查更新（有新版 v\(latestVersion!)）" : "检查更新（当前 v\(petVersion)）"
         _ = add(updateTitle, #selector(checkUpdate))
+        let intervalMenu = NSMenu()
+        for (title, seconds) in [("关闭", 0), ("30 分钟", 1800), ("1 小时", 3600), ("6 小时", 21600), ("每天", 86400)] {
+            let item = NSMenuItem(title: title, action: #selector(setUpdateInterval(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = seconds
+            item.state = updateInterval == seconds ? .on : .off
+            intervalMenu.addItem(item)
+        }
+        let intervalItem = NSMenuItem(title: "自动检查更新", action: nil, keyEquivalent: "")
+        intervalItem.submenu = intervalMenu
+        menu.addItem(intervalItem)
         _ = add("变大一点", #selector(scaleUp))
         _ = add("变小一点", #selector(scaleDown))
         _ = add("回到右下角", #selector(moveToCorner))
@@ -999,6 +1034,7 @@ final class PetView: NSView, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        if Date().timeIntervalSince(lastUpdateCheck) > 60 { checkUpdateSilently() }
         guard menu.title == "MusePetStatus" else { return }
         let fresh = buildMenu()
         menu.removeAllItems()
@@ -1010,6 +1046,7 @@ final class PetView: NSView, NSMenuDelegate {
 
     override func rightMouseDown(with event: NSEvent) {
         lastInteraction = Date()
+        if Date().timeIntervalSince(lastUpdateCheck) > 60 { checkUpdateSilently() }
         NSMenu.popUpContextMenu(buildMenu(), with: event, for: self)
     }
 
