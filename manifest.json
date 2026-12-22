@@ -1,6 +1,6 @@
 {
-  "version": "1.2",
-  "notes": "形象包 zip 放进 Outfits 文件夹自动导入",
+  "version": "1.3",
+  "notes": "修复在线更新编译失败，失败原因记到 update.log",
   "mainSwiftURL": "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/MusePet/main.swift",
-  "sha256": "9f5e93e11dc7d913ade134f0a97ceb3aa9623bbd42150d661b042c3af26199e6"
+  "sha256": "44b5ab5553caf13bfb0452e71ed11a0fb29c30382602c91455edad5b76d5c9fe"
 }
