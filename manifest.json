@@ -1,6 +1,6 @@
 {
-  "version": "1.7",
-  "notes": "有新版时宠物气泡提示，更新按钮旁显示新版本号",
+  "version": "1.8",
+  "notes": "修复自动头像脚底白底，腿部接合更自然",
   "mainSwiftURL": "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/MusePet/main.swift",
-  "sha256": "6e16008d32c5534d65886707858d1f873d986b3acb757b673d806f3f614c5c77"
+  "sha256": "be127215ec081530d6cedd32e5a8132f1aaa047144fd04d07b1660ef04d71904"
 }
