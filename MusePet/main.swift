@@ -2,7 +2,7 @@ import AppKit
 import CryptoKit
 
 // Muse 桌面宠物 v2.1
-let petVersion = "1.1"
+let petVersion = "1.3"
 let updateManifestURL = "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/manifest.json"
 // - 形象：多套装扮动态帧；「跟随 Muse」时，Muse 通过状态接口推送新装扮后自动切换
 // - 状态接口：~/Library/Application Support/MusePet/status.json（Muse 更新，宠物轮询）
@@ -126,6 +126,7 @@ final class PetView: NSView, NSMenuDelegate {
         if let savedOutfit = UserDefaults.standard.string(forKey: "PetOutfit") { outfitID = savedOutfit }
         talkEnabled = UserDefaults.standard.object(forKey: "PetTalk") as? Bool ?? true
 
+        unzipOutfitPacks()
         layoutPet()
         play(state: "waking", loop: false)
         showBubble("主人，我来啦 ❣️", seconds: 3.5)
@@ -532,11 +533,19 @@ final class PetView: NSView, NSMenuDelegate {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: launchPath)
         process.arguments = arguments
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
         do {
             try process.run()
+            let logData = pipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
+            if process.terminationStatus != 0 {
+                let log = "\(launchPath) \(arguments.joined(separator: " "))\n"
+                    + (String(data: logData, encoding: .utf8) ?? "")
+                try? log.write(to: supportDir.appendingPathComponent("update.log"),
+                               atomically: true, encoding: .utf8)
+            }
             return process.terminationStatus == 0
         } catch {
             return false
@@ -556,8 +565,8 @@ final class PetView: NSView, NSMenuDelegate {
             let arch = withUnsafePointer(to: &systemInfo.machine) {
                 $0.withMemoryRebound(to: CChar.self, capacity: 1) { String(cString: $0) }
             }
-            guard runProcess("/usr/bin/swiftc",
-                             ["-O", "-target", "\(arch)-apple-macos13.0",
+            guard runProcess("/usr/bin/xcrun",
+                             ["swiftc", "-O", "-target", "\(arch)-apple-macos13.0",
                               "-framework", "AppKit",
                               sourceURL.path, "-o", binaryURL.path]) else { return false }
             let target = Bundle.main.bundleURL
@@ -586,6 +595,17 @@ final class PetView: NSView, NSMenuDelegate {
         try? process.run()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             NSApp.terminate(nil)
+        }
+    }
+
+
+    private func unzipOutfitPacks() {
+        let dir = supportDir.appendingPathComponent("Outfits")
+        guard let items = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return }
+        for item in items where item.lowercased().hasSuffix(".zip") {
+            let zip = dir.appendingPathComponent(item)
+            _ = runProcess("/usr/bin/unzip", ["-o", "-q", zip.path, "-d", dir.path])
+            try? FileManager.default.removeItem(at: zip)
         }
     }
 
