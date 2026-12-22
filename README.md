@@ -50,6 +50,7 @@ xattr -dr com.apple.quarantine ~/Desktop/Muse桌面宠物公开版
 > 放到 ~/Library/Application Support/MusePet/Outfits/我的形象/ 对应状态文件夹里。
 > 以后你换头像（节日套装等），再更新这个文件夹，宠物选「跟随我的 Muse」就会自动换上。
 
+也可以把形象包打成 zip（里面是形象名文件夹），放进 `~/Library/Application Support/MusePet/Outfits/`，重启宠物自动导入。
 放好后右键宠物 → 更换装扮 → 跟随我的 Muse。
 
 ## 信息同步接口（给你的 Muse）

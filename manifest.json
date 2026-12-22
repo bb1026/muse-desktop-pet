@@ -1,6 +1,6 @@
 {
-  "version": "1.1",
-  "notes": "查看空间支持同步自己的空间名",
+  "version": "1.2",
+  "notes": "形象包 zip 放进 Outfits 文件夹自动导入",
   "mainSwiftURL": "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/MusePet/main.swift",
-  "sha256": "2e3bc962e876b4f9197c1040f3eb5d95e6d92b3859e52679b85dce1009d2e795"
+  "sha256": "9f5e93e11dc7d913ade134f0a97ceb3aa9623bbd42150d661b042c3af26199e6"
 }
