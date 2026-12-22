@@ -1,6 +1,6 @@
 {
-  "version": "2.5",
-  "notes": "自动头像各状态统一身高，站直不变矮",
+  "version": "2.6",
+  "notes": "待机形象会动，统一身高",
   "mainSwiftURL": "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/MusePet/main.swift",
-  "sha256": "026cf1f96f9cbbb22bf43c3818dc235f28baf82fd1cfb1e8adb35681c71cd02e"
+  "sha256": "5205758610127e8f1bd67f2381691bf4a3a53b753337b4d75a3bad04a06287a3"
 }

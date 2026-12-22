@@ -3,7 +3,7 @@ import CryptoKit
 import AVFoundation
 
 // Muse 桌面宠物 v2.1
-let petVersion = "2.5"
+let petVersion = "2.6"
 let updateManifestURL = "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/manifest.json"
 // - 形象：多套装扮动态帧；「跟随 Muse」时，Muse 通过状态接口推送新装扮后自动切换
 // - 状态接口：~/Library/Application Support/MusePet/status.json（Muse 更新，宠物轮询）
@@ -693,12 +693,12 @@ final class PetView: NSView, NSMenuDelegate {
     func maybeGenerateAutoAvatar() {
         let signature = avatarSignature()
         guard signature.contains(where: { $0 != "0" }),
-              UserDefaults.standard.string(forKey: "PetAvatarSignature") != signature + "|full6",
+              UserDefaults.standard.string(forKey: "PetAvatarSignature") != signature + "|full7",
               FileManager.default.fileExists(atPath: avatarCacheDir.appendingPathComponent("avatar_image.webp").path)
         else { return }
         Task.detached(priority: .utility) { [weak self] in
             guard let self = self, await self.generateAutoAvatar() else { return }
-            UserDefaults.standard.set(signature + "|full6", forKey: "PetAvatarSignature")
+            UserDefaults.standard.set(signature + "|full7", forKey: "PetAvatarSignature")
             DispatchQueue.main.async {
                 self.frameCache.removeAll()
                 self.play(state: "happy", loop: false)
@@ -709,7 +709,7 @@ final class PetView: NSView, NSMenuDelegate {
 
     private func generateAutoAvatar() async -> Bool {
         let states: [(state: String, files: [String])] = [
-            ("idle", ["avatar_call_idle_video.mp4", "avatar_video.mp4"]),
+            ("idle", ["avatar_video.mp4", "avatar_call_idle_video.mp4"]),
             ("waking", ["avatar_video_waking_up.mp4", "avatar_video.mp4"]),
             ("working", ["avatar_video_working.mp4", "avatar_video.mp4"]),
             ("making", ["avatar_video_making_something.mp4", "avatar_video.mp4"]),
