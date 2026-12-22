@@ -1,6 +1,6 @@
 {
-  "version": "2.7",
-  "notes": "待机全身动态，腿回来了",
+  "version": "2.8",
+  "notes": "台词由 Muse 定期生成同步，不再固定几句",
   "mainSwiftURL": "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/MusePet/main.swift",
-  "sha256": "7748f933ca89d947eef1256ff51e618930e9b8babeedd4ca0dcf141d9b8d30c3"
+  "sha256": "dd65b45e7b2be11c176afa674a03060f59dcebefb1e2e2c3c85713f41fe8e441"
 }

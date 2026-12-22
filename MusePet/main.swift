@@ -3,7 +3,7 @@ import CryptoKit
 import AVFoundation
 
 // Muse 桌面宠物 v2.1
-let petVersion = "2.7"
+let petVersion = "2.8"
 let updateManifestURL = "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/manifest.json"
 // - 形象：多套装扮动态帧；「跟随 Muse」时，Muse 通过状态接口推送新装扮后自动切换
 // - 状态接口：~/Library/Application Support/MusePet/status.json（Muse 更新，宠物轮询）
@@ -24,6 +24,7 @@ struct PetStatus: Codable {
     var outfit: String?
     var remoteStatusURL: String?
     var spaces: [String]?
+    var lines: [String]?
 }
 
 enum Mode: String, CaseIterable {
@@ -322,7 +323,9 @@ final class PetView: NSView, NSMenuDelegate {
             if self.talkEnabled, self.window?.isVisible == true {
                 let bored = Date().timeIntervalSince(self.lastInteraction) > 900
                 let key = bored ? "bored" : self.lineKey()
-                if let line = self.lines[key]?.randomElement() {
+                if let synced = self.status?.lines, !synced.isEmpty, Bool.random() {
+                    self.showBubble(synced.randomElement()!)
+                } else if let line = self.lines[key]?.randomElement() {
                     self.showBubble(line, seconds: 4)
                 }
             }
