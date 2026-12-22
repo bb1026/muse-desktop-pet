@@ -1,6 +1,6 @@
 {
-  "version": "2.9",
-  "notes": "宠物成长系统：性格、经验等级、记忆技能同步",
+  "version": "3.0",
+  "notes": "修复自动头像抽帧全是同一张，真正动起来；成长系统",
   "mainSwiftURL": "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/MusePet/main.swift",
-  "sha256": "cd5f8221086a50fb6bfc41f6ab7a024400750d32b0933d4c47f5076e436cb5eb"
+  "sha256": "b8581e29331bef8be8135189f200af8b44e28845ef1d476b584fbb117e9c6859"
 }
