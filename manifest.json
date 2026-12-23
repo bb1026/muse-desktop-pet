@@ -1,6 +1,6 @@
 {
-  "version": "3.1",
-  "notes": "互动选择、天气音乐开关、复制提示语、单实例、走动颠步",
+  "version": "3.2",
+  "notes": "最终版，停更，自由开发",
   "mainSwiftURL": "https://raw.githubusercontent.com/bb1026/muse-desktop-pet/main/MusePet/main.swift",
-  "sha256": "3aaa018b927e2dd51ec2f105003cf49779ccdf96246a34dcbf8604f11ba3cb00"
+  "sha256": "64a5b395bf2af6f23f4c0aafe5b3aba8e4f04fe08a74dcf70363c28d26bd59de"
 }

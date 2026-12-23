@@ -28,6 +28,8 @@ struct PetStatus: Codable {
     var memories: [String]?
     var choices: [[String]]?
     var weather: String?
+    var nickname: String?
+    var petName: String?
     var skills: [String]?
 }
 
@@ -159,17 +161,25 @@ final class PetView: NSView, NSMenuDelegate {
 
         unzipOutfitPacks()
         maybeGenerateAutoAvatar()
+        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            self?.maybeGenerateAutoAvatar()
+        }
         scheduleUpdateChecks()
         layoutPet()
         play(state: "waking", loop: false)
-        showBubble("主人，我来啦 ❣️", seconds: 3.5)
+        showBubble("\(status?.nickname ?? "主人")，我来啦 ❣️", seconds: 3.5)
 
         let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.advanceFrame() }
         RunLoop.main.add(t, forMode: .common)
         frameTimer = t
 
         loadStatus(first: true)
-        let st = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.loadStatus(first: false) }
+        var tick = 0
+        let st = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
+            self?.loadStatus(first: false)
+            self?.unzipOutfitPacks()
+            tick += 1
+        }
         RunLoop.main.add(st, forMode: .common)
         statusTimer = st
 
@@ -210,22 +220,6 @@ final class PetView: NSView, NSMenuDelegate {
             }
         }
 
-        // 到处乱跑、翻东西、看软件
-        Timer.scheduledTimer(withTimeInterval: 45, repeats: true) { [weak self] _ in
-            guard let self = self, let window = self.window, window.isVisible,
-                  self.mode == .auto || self.mode == .play else { return }
-            let screen = NSScreen.main?.visibleFrame ?? .zero
-            let x = CGFloat.random(in: screen.minX...(screen.maxX - window.frame.width))
-            let y = CGFloat.random(in: screen.minY...(screen.maxY - window.frame.height))
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 1.6
-                window.animator().setFrameOrigin(NSPoint(x: x, y: y))
-            }
-            let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? "桌面"
-            let comments = ["我去那边翻翻看", "主人你在用\(appName)呀", "这边风景不错", "偷偷看一眼你在干嘛", "跑一圈活动活动"]
-            self.showBubble(comments.randomElement()!, seconds: 3)
-            self.gainExp(1)
-        }
 
         // 天气伴侣 + 音乐律动
         Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in
@@ -479,7 +473,6 @@ final class PetView: NSView, NSMenuDelegate {
                     || self.mode == .slack
                 if playing {
                     self.play(state: ["making", "waking", "happy"].randomElement() ?? "making", loop: false)
-                    if Bool.random() { self.wander() }
                     if self.mode == .play, let line = self.lines["play"]?.randomElement() {
                         self.showBubble(line, seconds: 3)
                     }
@@ -489,33 +482,6 @@ final class PetView: NSView, NSMenuDelegate {
         }
         RunLoop.main.add(t, forMode: .common)
         playTimer = t
-    }
-
-    private func wander() {
-        guard let window = window, let screen = window.screen ?? NSScreen.main else { return }
-        let visible = screen.visibleFrame
-        let size = window.frame.size
-        let targetX = CGFloat.random(in: visible.minX...(visible.maxX - size.width))
-        let targetY = CGFloat.random(in: visible.minY...(visible.minY + visible.height * 0.45))
-        facingLeft = targetX < window.frame.origin.x
-        applyFacing()
-        // 走动时上下颠，像迈步
-        var steps = 0
-        Timer.scheduledTimer(withTimeInterval: 0.18, repeats: true) { timer in
-            steps += 1
-            if steps > 12 { timer.invalidate(); return }
-            let bob = steps % 2 == 0 ? 6.0 : -6.0
-            self.imageView.layer?.transform = CATransform3DMakeTranslation(0, bob, 0)
-        }
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 2.2
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            window.animator().setFrameOrigin(NSPoint(x: targetX, y: targetY))
-        } completionHandler: { [weak self] in
-            self?.facingLeft = false
-            self?.applyFacing()
-            self?.savePosition()
-        }
     }
 
     // MARK: - 状态接口（Muse 更新）
@@ -835,12 +801,12 @@ final class PetView: NSView, NSMenuDelegate {
     func maybeGenerateAutoAvatar() {
         let signature = avatarSignature()
         guard signature.contains(where: { $0 != "0" }),
-              UserDefaults.standard.string(forKey: "PetAvatarSignature") != signature + "|full9",
+              UserDefaults.standard.string(forKey: "PetAvatarSignature") != signature + "|full13",
               FileManager.default.fileExists(atPath: avatarCacheDir.appendingPathComponent("avatar_image.webp").path)
         else { return }
         Task.detached(priority: .utility) { [weak self] in
             guard let self = self, await self.generateAutoAvatar() else { return }
-            UserDefaults.standard.set(signature + "|full9", forKey: "PetAvatarSignature")
+            UserDefaults.standard.set(signature + "|full13", forKey: "PetAvatarSignature")
             DispatchQueue.main.async {
                 self.frameCache.removeAll()
                 self.play(state: "happy", loop: false)
@@ -877,7 +843,7 @@ final class PetView: NSView, NSMenuDelegate {
             for i in 0..<50 {
                 let time = CMTime(seconds: duration * Double(i) / 50.0, preferredTimescale: 600)
                 guard let frame = try? await generator.image(at: time).image,
-                      let composed = composeFullBody(frame: frame, legs: legs),
+                      let composed = composeFullBody(frame: frame, legs: legs, state: entry.state, index: i),
                       let png = NSBitmapImageRep(cgImage: composed)
                         .representation(using: .png, properties: [:]) else { continue }
                 let url = dir.appendingPathComponent(String(format: "frame_%03d.png", i + 1))
@@ -893,12 +859,12 @@ final class PetView: NSView, NSMenuDelegate {
         guard let image = NSImage(contentsOf: url),
               let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         let w = CGFloat(cg.width), h = CGFloat(cg.height)
-        let rect = CGRect(x: w * 0.22, y: h * 0.81, width: w * 0.56, height: h * 0.19)
+        let rect = CGRect(x: 0, y: 0, width: w, height: h)
         guard let cropped = cg.cropping(to: rect) else { return nil }
         return removeWhiteBackground(cropped, width: cropped.width, height: cropped.height)
     }
 
-    private func composeFullBody(frame: CGImage, legs: CGImage) -> CGImage? {
+    private func composeFullBody(frame: CGImage, legs: CGImage, state: String, index: Int) -> CGImage? {
         guard let transparent = removeWhiteBackground(frame, width: 300, height: 300) else { return nil }
         let width = 320, height = 400
         guard let context = CGContext(data: nil, width: width, height: height,
@@ -906,18 +872,25 @@ final class PetView: NSView, NSMenuDelegate {
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
-        // 按内容统一身高，各状态一样高、底部对齐
-        _ = legs
-        if let cropped = cropToContent(transparent) {
+        if state != "working", let full = cropToContent(legs) {
+            let phase = Double(index) / 50.0 * .pi * 2
+            let bob = sin(phase * 2) * 3
+            let sway = sin(phase) * 2
+            let targetHeight: CGFloat = 350 + CGFloat(sin(phase * 2)) * 4
+            var drawWidth = targetHeight * CGFloat(full.width) / CGFloat(full.height)
+            var drawHeight = targetHeight
+            if drawWidth > 300 { drawWidth = 300; drawHeight = drawWidth * CGFloat(full.height) / CGFloat(full.width) }
+            context.saveGState()
+            context.translateBy(x: 160 + CGFloat(sway), y: 20)
+            context.rotate(by: CGFloat(sin(phase)) * .pi / 180 * 0.8)
+            context.draw(full, in: CGRect(x: -drawWidth / 2, y: CGFloat(bob), width: drawWidth, height: drawHeight))
+            context.restoreGState()
+        } else if let cropped = cropToContent(transparent) {
             let targetHeight: CGFloat = 350
             var drawWidth = targetHeight * CGFloat(cropped.width) / CGFloat(cropped.height)
             var drawHeight = targetHeight
-            if drawWidth > 312 {
-                drawWidth = 312
-                drawHeight = drawWidth * CGFloat(cropped.height) / CGFloat(cropped.width)
-            }
-            context.draw(cropped, in: CGRect(x: (320 - drawWidth) / 2, y: 400 - 15 - drawHeight,
-                                             width: drawWidth, height: drawHeight))
+            if drawWidth > 312 { drawWidth = 312; drawHeight = drawWidth * CGFloat(cropped.height) / CGFloat(cropped.width) }
+            context.draw(cropped, in: CGRect(x: (320 - drawWidth) / 2, y: 400 - 15 - drawHeight, width: drawWidth, height: drawHeight))
         } else {
             context.draw(transparent, in: CGRect(x: 0, y: 40, width: 320, height: 320))
         }
@@ -1150,6 +1123,29 @@ final class PetView: NSView, NSMenuDelegate {
 
 
 
+
+    @objc func toggleLogin() {
+        let plistPath = NSHomeDirectory() + "/Library/LaunchAgents/com.musepet.autostart.plist"
+        if FileManager.default.fileExists(atPath: plistPath) {
+            try? FileManager.default.removeItem(atPath: plistPath)
+            showBubble("开机自启动关啦", seconds: 2.5)
+        } else {
+            let appPath = Bundle.main.bundlePath
+            let plist = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0"><dict>
+            <key>Label</key><string>com.musepet.autostart</string>
+            <key>ProgramArguments</key><array><string>/usr/bin/open</string><string>\(appPath)</string></array>
+            <key>RunAtLoad</key><true/>
+            </dict></plist>
+            """
+            try? FileManager.default.createDirectory(atPath: NSHomeDirectory() + "/Library/LaunchAgents", withIntermediateDirectories: true)
+            try? plist.write(toFile: plistPath, atomically: true, encoding: .utf8)
+            showBubble("开机自启动开啦", seconds: 2.5)
+        }
+    }
+
     @objc func toggleWeather() {
         let on = UserDefaults.standard.object(forKey: "PetWeather") as? Bool ?? true
         UserDefaults.standard.set(!on, forKey: "PetWeather")
@@ -1160,6 +1156,19 @@ final class PetView: NSView, NSMenuDelegate {
         let on = UserDefaults.standard.object(forKey: "PetMusic") as? Bool ?? true
         UserDefaults.standard.set(!on, forKey: "PetMusic")
         showBubble(!on ? "音乐互动开啦" : "音乐互动关啦", seconds: 2.5)
+    }
+
+
+    @objc func syncPetData() {
+        let request: [String: String] = [
+            "requestedAt": ISO8601DateFormatter().string(from: Date()),
+            "kind": "sync-all"
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: request) {
+            try? data.write(to: supportDir.appendingPathComponent("refresh-request.json"))
+        }
+        copyMusePrompt()
+        showBubble("正在同步，等 Muse 更新…", seconds: 5)
     }
 
     @objc func copyMusePrompt() {
@@ -1263,6 +1272,7 @@ final class PetView: NSView, NSMenuDelegate {
         }
         outfitItem.submenu = outfitMenu
         menu.addItem(outfitItem)
+        _ = add("同步宠物数据", #selector(syncPetData))
         _ = add("复制提示语发给 Muse（让它同步宠物）", #selector(copyMusePrompt))
         let weatherOn = UserDefaults.standard.object(forKey: "PetWeather") as? Bool ?? true
         let weatherItem = add("天气播报：\(weatherOn ? "开" : "关")", #selector(toggleWeather))
@@ -1289,6 +1299,9 @@ final class PetView: NSView, NSMenuDelegate {
         let intervalItem = NSMenuItem(title: "自动检查更新", action: nil, keyEquivalent: "")
         intervalItem.submenu = intervalMenu
         menu.addItem(intervalItem)
+        let loginOn = FileManager.default.fileExists(atPath: NSHomeDirectory() + "/Library/LaunchAgents/com.musepet.autostart.plist")
+        let loginItem = add("开机自启动：\(loginOn ? "开" : "关")", #selector(toggleLogin))
+        loginItem.state = loginOn ? .on : .off
         _ = add("回到右下角", #selector(moveToCorner))
         _ = add(window?.isVisible == true ? "隐藏宠物" : "显示宠物", #selector(toggleHide))
         menu.addItem(.separator())
@@ -1323,7 +1336,6 @@ final class PetView: NSView, NSMenuDelegate {
         play(state: baseState(), loop: true)
         let key = lineKey()
         if let line = lines[key]?.randomElement() { showBubble(line) }
-        if m == .play { wander() }
         schedulePlay()
     }
 
